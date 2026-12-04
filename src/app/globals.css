@@ -660,16 +660,19 @@ main,
 .chat {
   height: calc(100vh - 64px);
   min-height: 440px;
+  max-width: 1180px;
+  margin: 0 auto;
   display: flex;
-  gap: 18px;
-  padding: 18px 22px 22px;
+  gap: 22px;
+  padding: 30px 40px 72px;
 }
 
 .rail,
 .thread {
-  background: rgba(255, 248, 238, 0.95);
+  background: rgba(255, 248, 238, 0.8);
   border: 2px solid var(--edge);
-  box-shadow: var(--drop);
+  box-shadow: var(--drop-lg);
+  backdrop-filter: blur(3px);
 }
 
 .rail {
@@ -1191,7 +1194,7 @@ main,
   }
 
   .chat {
-    padding: 0;
+    padding: 14px 14px 22px;
     gap: 0;
   }
 
@@ -1200,9 +1203,7 @@ main,
   }
 
   .thread {
-    border-radius: 0;
-    border: 0;
-    box-shadow: none;
+    background: rgba(255, 248, 238, 0.84);
   }
 
   .mobile-back {
@@ -1261,6 +1262,8 @@ main,
 
   .chat {
     height: calc(100vh - 58px);
+    height: calc(100dvh - 58px);
+    padding: 12px 12px 20px;
   }
 
   .brand {
