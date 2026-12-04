@@ -1001,6 +1001,10 @@ main,
   color: var(--ink-3);
 }
 
+.phrase {
+  white-space: nowrap;
+}
+
 .lantern-icon {
   width: 14px;
   height: 21px;
@@ -1295,7 +1299,17 @@ main,
   .chat {
     height: calc(100vh - 58px);
     height: calc(100dvh - 58px);
-    padding: 12px var(--chat-side) 24px;
+    padding: 0;
+  }
+
+  .thread {
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .app[data-screen="chat"] .sc-narrow {
+    display: none;
   }
 
   .thread-head {
@@ -1423,7 +1437,7 @@ main,
 }
 
 /* 日文、英文的文案比中文长：窄屏聊天里把译文胶囊的标签叠在语言名上方，返回链接在自身内换行，
-   输入框占满一行、发送按钮放到提示旁边，这样顶栏和占位都能完整显示。 */
+   这样顶栏能完整显示在一行。 */
 @media (max-width: 520px) {
   html:is(:lang(ja), :lang(en)) .thread-head {
     flex-wrap: nowrap;
@@ -1445,7 +1459,8 @@ main,
   }
 
   html:lang(ja) .mobile-back {
-    width: 5.1em;
+    display: block;
+    width: min-content;
   }
 
   html:is(:lang(ja), :lang(en)) .presence-name {
@@ -1480,39 +1495,6 @@ main,
     grid-row: 1 / span 2;
     padding: 4px 6px;
     font-size: 10.5px;
-  }
-
-  html:is(:lang(ja), :lang(en)) .composer {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    column-gap: 8px;
-    row-gap: 8px;
-    padding-left: 6px;
-    padding-right: 6px;
-  }
-
-  html:is(:lang(ja), :lang(en)) .composer-row {
-    display: contents;
-  }
-
-  html:is(:lang(ja), :lang(en)) .draft {
-    grid-column: 1 / -1;
-    padding: 0 6px;
-    font-size: 13px;
-  }
-
-  html:is(:lang(ja), :lang(en)) .send {
-    grid-column: 2;
-    grid-row: 2;
-    height: 40px;
-    min-width: 64px;
-  }
-
-  html:is(:lang(ja), :lang(en)) .composer-hint {
-    grid-column: 1;
-    grid-row: 2;
-    margin: 0;
   }
 }
 

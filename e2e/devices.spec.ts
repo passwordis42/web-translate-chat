@@ -139,7 +139,7 @@ test("an older relay without join support still lets people chat", async ({ brow
   await context.close();
 });
 
-test("the chat paper leaves the evening scenery visible around it", async ({ browser }) => {
+test("desktop chat paper leaves the scenery around it, phone chat paper fills the screen", async ({ browser }) => {
   test.setTimeout(60_000);
   for (const viewport of [
     { width: 1440, height: 900 },
@@ -158,32 +158,30 @@ test("the chat paper leaves the evening scenery visible around it", async ({ bro
     await expect(page.locator(".scenery .sc-main")).toBeVisible();
     const thread = (await page.locator(".thread").boundingBox())!;
     const topbar = (await page.locator(".topbar").boundingBox())!;
-    expect(thread.x, `${viewport.width}`).toBeGreaterThanOrEqual(10);
-    expect(viewport.width - (thread.x + thread.width), `${viewport.width}`).toBeGreaterThanOrEqual(10);
-    expect(thread.y - (topbar.y + topbar.height), `${viewport.width}`).toBeGreaterThanOrEqual(10);
-    expect(viewport.height - (thread.y + thread.height), `${viewport.width}`).toBeGreaterThanOrEqual(16);
     const paper = await page.locator(".thread").evaluate((node) => {
       const style = getComputedStyle(node);
-      return { background: style.backgroundColor, border: style.borderTopWidth };
+      return { background: style.backgroundColor, border: style.borderTopWidth, radius: style.borderTopLeftRadius };
     });
     const alpha = Number(paper.background.match(/rgba\([^)]*,\s*([\d.]+)\)/)?.[1] ?? 1);
-    expect(alpha).toBeLessThan(0.9);
-    expect(paper.border).not.toBe("0px");
-    const narrow = page.locator(".sc-narrow");
-    if (viewport.width < 900) {
-      expect(alpha).toBeLessThan(0.75);
-      for (const [index, side] of [[0, "left"], [1, "right"]] as const) {
-        await expect(narrow.nth(index)).toBeVisible();
-        const lantern = (await narrow.nth(index).boundingBox())!;
-        if (side === "left") expect(lantern.x + lantern.width).toBeLessThanOrEqual(thread.x + 1);
-        else expect(lantern.x).toBeGreaterThanOrEqual(thread.x + thread.width - 1);
-        expect(lantern.x).toBeGreaterThanOrEqual(0);
-        expect(lantern.x + lantern.width).toBeLessThanOrEqual(viewport.width);
-        expect(lantern.y + lantern.height).toBeGreaterThan(topbar.y + topbar.height + 20);
-      }
+    const label = `${viewport.width}`;
+    await expect(page.locator(".sc-narrow").first(), label).toBeHidden();
+    await expect(page.locator(".sc-narrow").nth(1), label).toBeHidden();
+    if (viewport.width > 900) {
+      expect(thread.x, label).toBeGreaterThanOrEqual(10);
+      expect(viewport.width - (thread.x + thread.width), label).toBeGreaterThanOrEqual(10);
+      expect(thread.y - (topbar.y + topbar.height), label).toBeGreaterThanOrEqual(10);
+      expect(viewport.height - (thread.y + thread.height), label).toBeGreaterThanOrEqual(16);
+      expect(alpha, label).toBeLessThan(0.9);
+      expect(paper.border, label).not.toBe("0px");
     } else {
-      await expect(narrow.first()).toBeHidden();
-      await expect(narrow.nth(1)).toBeHidden();
+      expect(Math.abs(thread.x), label).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(viewport.width - (thread.x + thread.width)), label).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(thread.y - (topbar.y + topbar.height)), label).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(viewport.height - (thread.y + thread.height)), label).toBeLessThanOrEqual(0.5);
+      expect(paper.border, label).toBe("0px");
+      expect(paper.radius, label).toBe("0px");
+      expect(alpha, label).toBeLessThan(0.75);
+      expect(alpha, label).toBeGreaterThan(0.3);
     }
     await context.close();
   }
@@ -318,6 +316,73 @@ test("Japanese and English phone chats keep the header on one row and show the w
         expect(send.height, label).toBeGreaterThanOrEqual(40);
         await context.close();
       }
+    }
+  }
+});
+
+test("Japanese phone chat only breaks the back link and the hint between phrases", async ({ browser }) => {
+  test.setTimeout(60_000);
+  for (const width of [390, 360]) {
+    for (const group of [2, 4]) {
+      const relay = createRelay();
+      const context = await browser.newContext({ viewport: { width, height: 800 } });
+      const page = await context.newPage();
+      await page.route(RELAY_GLOB, (route) => relay.handle(route));
+      await page.goto(home);
+      await page.getByTestId("ui-lang-options").getByRole("button", { name: "日本語" }).click();
+      await page.getByTestId("ui-confirm").click();
+      await page.locator(".group-row").nth(group).click();
+      await page.getByTestId("digit-0").fill(String(group + 1));
+      await page.getByTestId("digit-1").fill(String(group + 1));
+      await page.getByTestId("enter-group").click();
+      await page.getByTestId("tr-confirm").click();
+      await page.getByTestId("name-input").fill("kai");
+      await page.getByTestId("name-confirm").click();
+      await page.getByTestId("draft").waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      await expect(page.locator(".mobile-back")).toHaveText("グループ一覧へ戻る");
+      await expect(page.locator(".composer-hint")).toHaveText("文字だけ送れます。空白は送信されません。");
+      const result = (await page.evaluate(`(() => {
+        const lines = (node) => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
+        };
+        const phrases = (selector) =>
+          [...document.querySelectorAll(selector + " .phrase")].map((node) => ({ text: node.textContent, lines: lines(node) }));
+        const box = (s) => document.querySelector(s).getBoundingClientRect();
+        const back = document.querySelector(".mobile-back");
+        const hint = document.querySelector(".composer-hint");
+        const head = document.querySelector(".thread-head");
+        const pill = box(".tr-pill"), name = box(".presence-name");
+        return {
+          back: phrases(".mobile-back"),
+          hint: phrases(".composer-hint"),
+          backLines: lines(back),
+          backInside: back.scrollWidth <= back.clientWidth + 1,
+          hintInside: hint.scrollWidth <= hint.clientWidth + 1,
+          sameRow: pill.top < name.bottom && name.top < pill.bottom && name.right <= pill.left,
+          headFits: head.scrollWidth <= head.clientWidth,
+        };
+      })()`)) as {
+        back: { text: string; lines: number }[];
+        hint: { text: string; lines: number }[];
+        backLines: number;
+        backInside: boolean;
+        hintInside: boolean;
+        sameRow: boolean;
+        headFits: boolean;
+      };
+      const label = `${width} group ${group + 1}`;
+      expect(result.back.map((item) => item.text), label).toEqual(["グループ一覧", "へ戻る"]);
+      expect(result.hint.map((item) => item.text), label).toEqual(["文字だけ送れます。", "空白は", "送信されません。"]);
+      for (const item of [...result.back, ...result.hint]) expect(item.lines, `${label} ${item.text}`).toBe(1);
+      expect(result.backLines, label).toBeLessThanOrEqual(2);
+      expect(result.backInside, label).toBe(true);
+      expect(result.hintInside, label).toBe(true);
+      expect(result.sameRow, label).toBe(true);
+      expect(result.headFits, label).toBe(true);
+      await context.close();
     }
   }
 });
