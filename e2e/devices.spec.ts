@@ -308,7 +308,7 @@ test("Japanese and English phone chats keep the header on one row and show the w
         expect(result.gap, label).toBeGreaterThanOrEqual(0);
         expect(result.headFits, label).toBe(true);
         expect(result.nameWhole, label).toBe(true);
-        expect(result.backLines, label).toBeLessThanOrEqual(2);
+        expect(result.backLines, label).toBe(1);
         expect(result.placeholder, label).toBe(placeholder);
         expect(result.fits, label).toBe(true);
         const send = (await page.locator(".send").boundingBox())!;
@@ -320,7 +320,7 @@ test("Japanese and English phone chats keep the header on one row and show the w
   }
 });
 
-test("Japanese phone chat only breaks the back link and the hint between phrases", async ({ browser }) => {
+test("Japanese phone chat keeps 退出する whole and only breaks the hint between phrases", async ({ browser }) => {
   test.setTimeout(60_000);
   for (const width of [390, 360]) {
     for (const group of [2, 4]) {
@@ -340,7 +340,7 @@ test("Japanese phone chat only breaks the back link and the hint between phrases
       await page.getByTestId("name-confirm").click();
       await page.getByTestId("draft").waitFor();
       await page.evaluate(() => document.fonts.ready);
-      await expect(page.locator(".mobile-back")).toHaveText("グループ一覧へ戻る");
+      await expect(page.locator(".mobile-back")).toHaveText("退出する");
       await expect(page.locator(".composer-hint")).toHaveText("文字だけ送れます。空白は送信されません。");
       const result = (await page.evaluate(`(() => {
         const lines = (node) => {
@@ -374,10 +374,10 @@ test("Japanese phone chat only breaks the back link and the hint between phrases
         headFits: boolean;
       };
       const label = `${width} group ${group + 1}`;
-      expect(result.back.map((item) => item.text), label).toEqual(["グループ一覧", "へ戻る"]);
+      expect(result.back.map((item) => item.text), label).toEqual(["退出する"]);
       expect(result.hint.map((item) => item.text), label).toEqual(["文字だけ送れます。", "空白は", "送信されません。"]);
       for (const item of [...result.back, ...result.hint]) expect(item.lines, `${label} ${item.text}`).toBe(1);
-      expect(result.backLines, label).toBeLessThanOrEqual(2);
+      expect(result.backLines, label).toBe(1);
       expect(result.backInside, label).toBe(true);
       expect(result.hintInside, label).toBe(true);
       expect(result.sameRow, label).toBe(true);

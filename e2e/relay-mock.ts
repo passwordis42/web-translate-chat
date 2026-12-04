@@ -21,10 +21,17 @@ type Translation = {
   targetLang: string;
 };
 
-/** clearSupported 为 false 时模拟还没有清空功能的旧云函数：没有清空次数，/admin/clear 返回 404。 */
-export function createRelay(options: { joinSupported?: boolean; clearSupported?: boolean } = {}) {
+/**
+ * clearSupported 为 false 时模拟还没有清空功能的旧云函数：没有清空次数，/admin/clear 返回 404。
+ * leaveSupported 为 false 时 /leave 返回 404。
+ */
+export function createRelay(
+  options: { joinSupported?: boolean; clearSupported?: boolean; leaveSupported?: boolean } = {},
+) {
   const joinSupported = options.joinSupported ?? true;
   const clearSupported = options.clearSupported ?? true;
+  const leaveSupported = options.leaveSupported ?? true;
+  const leaveCalls: unknown[] = [];
   let seq = 0;
   let clearEpoch = 0;
   const rows: Row[] = [];
@@ -102,6 +109,17 @@ export function createRelay(options: { joinSupported?: boolean; clearSupported?:
       rejoin?: boolean;
       code?: string;
     };
+    if (request.method() === "POST" && path === "/leave") {
+      leaveCalls.push(body);
+      if (!leaveSupported) {
+        await json(404, { ok: false, error: "not_found" });
+        return;
+      }
+      const index = members.findIndex((item) => item.groupCode === body.groupCode && item.memberId === body.memberId);
+      if (index >= 0) members.splice(index, 1);
+      await json(200, { ok: true });
+      return;
+    }
     if (request.method() === "POST" && path === "/admin/clear" && clearSupported) {
       clearCalls.push(body);
       if (body.code !== "888") {
@@ -195,5 +213,5 @@ export function createRelay(options: { joinSupported?: boolean; clearSupported?:
     await json(404, { ok: false, error: "not_found" });
   }
 
-  return { handle, rows, members, clearAll, clearCalls, epoch: () => clearEpoch };
+  return { handle, rows, members, clearAll, clearCalls, leaveCalls, epoch: () => clearEpoch };
 }

@@ -67,6 +67,14 @@ export function saveDisplayName(name: string) {
   localStorage.setItem(NAME_KEY, name.trim());
 }
 
+export function clearDisplayName() {
+  try {
+    localStorage.removeItem(NAME_KEY);
+  } catch {
+    // 存储不可用时本来也没记住名字。
+  }
+}
+
 /** 这台浏览器在群成员表里的随机 ID。不是账号，清掉浏览器数据就换一个。 */
 export function readMemberId(): string {
   try {

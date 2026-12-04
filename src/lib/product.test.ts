@@ -335,6 +335,8 @@ describe("Japanese line breaks", () => {
     }
     assert.deepEqual(phrasesFor("ja", "back"), ["グループ一覧", "へ戻る"]);
     assert.equal(phrasesFor("zh", "back"), null);
+    assert.deepEqual(phrasesFor("ja", "leave"), ["退出する"]);
+    assert.deepEqual([COPY.zh.leave, COPY.ja.leave, COPY.en.leave], ["退出", "退出する", "Leave"]);
     assert.equal(phrasesFor("en", "typingOnly"), null);
   });
 });

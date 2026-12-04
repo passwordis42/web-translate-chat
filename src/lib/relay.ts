@@ -167,6 +167,20 @@ export async function translateOnServer(groupCode: string, id: string, targetLan
   }
 }
 
+/** 退出群：从成员表删掉自己。旧云函数没有这个接口（404）或网络失败都不拦退出，结果只供测试看。 */
+export async function leaveGroup(groupCode: string, memberId: string): Promise<boolean> {
+  try {
+    const response = await fetch(`${RELAY_BASE}/leave`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ groupCode, memberId }),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
 export async function clearAllChats(code: string): Promise<ClearResult> {
   try {
     const response = await fetch(`${RELAY_BASE}/admin/clear`, {

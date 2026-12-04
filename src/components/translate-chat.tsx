@@ -35,6 +35,7 @@ import {
   POLL_INTERVAL_MS,
   clearAllChats,
   joinGroup,
+  leaveGroup,
   markCursor,
   pollMessages,
   postMessage,
@@ -42,6 +43,7 @@ import {
 } from "@/lib/relay";
 import {
   addOwnId,
+  clearDisplayName,
   clearGroupCookie,
   loadMessages,
   readClearEpoch,
@@ -453,6 +455,33 @@ export default function TranslateChat() {
     pullNow.current?.();
   }
 
+  /**
+   * 退出：回到这个群的输码页，从成员表删掉自己，并忘掉记住的群码和名字，下次要重新输。
+   * 本地聊天记录和接收位置都留着；成员 ID 是这台浏览器在所有群共用的，不跟群走，也留着。
+   */
+  function leaveChat() {
+    if (!activeId) return;
+    const id = activeId;
+    const group = groupById(id);
+    nameRef.current = null;
+    nameConfirmed.current = false;
+    for (const key of [...joinedKeys.current]) {
+      if (key.startsWith(`${id}:`)) {
+        joinedKeys.current.delete(key);
+        noticeIds.current.delete(key);
+      }
+    }
+    rejoinGroups.current.delete(id);
+    setMembersByGroup((prev) => ({ ...prev, [id]: null }));
+    clearGroupCookie();
+    clearDisplayName();
+    setDisplayName(null);
+    setNameOpen(false);
+    setTrOpen(false);
+    if (group) void leaveGroup(group.code, readMemberId());
+    openCode(id);
+  }
+
   function openCode(id: string) {
     setCodeFor(id);
     setDigits(["", "", ""]);
@@ -651,8 +680,8 @@ export default function TranslateChat() {
         {screen === "chat" && activeId ? (
           <section className="chat">
             <aside className="rail">
-              <button type="button" className="back-link" onClick={() => setScreen("list")}>
-                {copy.back}
+              <button type="button" className="back-link" data-testid="leave-rail" onClick={leaveChat}>
+                {copy.leave}
               </button>
               <div className="rail-list">
                 {GROUPS.map((group) => {
@@ -677,8 +706,8 @@ export default function TranslateChat() {
             <div className="thread">
               <div className="thread-head">
                 <h1 className="presence">
-                  <button type="button" className="back-link mobile-back" onClick={() => setScreen("list")}>
-                    <Phrased lang={uiLang} field="back" text={copy.back} />
+                  <button type="button" className="back-link mobile-back" data-testid="leave" onClick={leaveChat}>
+                    <Phrased lang={uiLang} field="leave" text={copy.leave} />
                   </button>
                   <span className="presence-name">{groupName(uiLang, activeId)}</span>
                 </h1>

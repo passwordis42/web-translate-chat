@@ -33,6 +33,7 @@ export type Copy = {
   needsCode: string;
   historyFoot: string;
   back: string;
+  leave: string;
   enterTitle: string;
   codeLead: string;
   codeLabel: string;
@@ -101,6 +102,7 @@ const zh: Copy = {
   needsCode: "需群组码",
   historyFoot: "聊天记录只存在这台设备的浏览器里，换手机可能看不到。",
   back: "返回群组列表",
+  leave: "退出",
   enterTitle: "进入",
   codeLead: "输入这个群的两位数群组码。码由发起人告诉你，网页不会显示。",
   codeLabel: "群组码（两位数字）",
@@ -169,6 +171,7 @@ const ja: Copy = {
   needsCode: "コードが必要",
   historyFoot: "チャット記録はこのブラウザの中だけです。別のスマホでは見えないことがあります。",
   back: "グループ一覧へ戻る",
+  leave: "退出する",
   enterTitle: "入る：",
   codeLead: "このグループの二桁のコードを入力します。コードは案内した人から聞いてください。ページには出ません。",
   codeLabel: "グループコード（数字二桁）",
@@ -237,6 +240,7 @@ const en: Copy = {
   needsCode: "Code required",
   historyFoot: "Chat history stays in this browser on this device. Another phone may not see it.",
   back: "Back to groups",
+  leave: "Leave",
   enterTitle: "Enter",
   codeLead: "Enter this group's two-digit code. Someone shares the code with you. This page does not show it.",
   codeLabel: "Group code (two digits)",
@@ -301,6 +305,7 @@ export const COPY: Record<Lang, Copy> = { zh, ja, en };
 /** 日文没有空格，窄屏换行会把词拆开。这些短语各自不断开，只在短语之间换行；拼起来必须等于原文案。 */
 export const JA_PHRASES: Partial<Record<keyof Copy, readonly string[]>> = {
   back: ["グループ一覧", "へ戻る"],
+  leave: ["退出する"],
   typingOnly: ["文字だけ送れます。", "空白は", "送信されません。"],
 };
 
