@@ -1300,26 +1300,77 @@ main,
 
   .thread-head {
     flex-wrap: wrap;
-    row-gap: 8px;
-    padding: 10px 12px;
+    gap: 6px;
+    padding: 9px 8px 9px 10px;
   }
 
   .presence {
-    flex: 1 1 100%;
+    flex: 1 1 0;
+    min-width: min-content;
+  }
+
+  .mobile-back {
+    min-width: 4.6em;
+    margin-right: 6px;
+    font-size: 12px;
+    line-height: 1.25;
+    text-align: left;
+  }
+
+  .presence-name {
+    font-size: 17px;
+    overflow: visible;
+    text-overflow: clip;
+  }
+
+  .tr-pill {
+    gap: 4px;
+    padding: 3px 3px 3px 7px;
+    font-size: 11px;
+  }
+
+  .tr-pill button {
+    padding: 2px 7px;
+    font-size: 11px;
+  }
+
+  .scroller {
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+
+  .join-note {
+    gap: 5px;
+    padding: 4px 10px 4px 8px;
+    font-size: 14px;
+  }
+
+  .join-note time {
+    font-size: 11px;
+  }
+
+  .lantern-icon {
+    width: 12px;
+    height: 18px;
   }
 
   .composer {
-    padding: 12px 12px 14px;
+    padding: 10px 8px 12px;
+  }
+
+  .composer-row {
+    gap: 6px;
   }
 
   .draft {
-    padding: 0 12px;
-    font-size: 15px;
+    padding: 0 7px;
+    font-size: 14px;
   }
 
   .send {
     min-width: 0;
-    padding: 0 14px;
+    padding: 0 9px;
+    font-size: 16px;
   }
 
   .brand {
@@ -1369,16 +1420,6 @@ main,
     font-size: 12px;
   }
 
-  .tr-pill {
-    padding: 4px 4px 4px 10px;
-    gap: 6px;
-    font-size: 12px;
-  }
-
-  .tr-pill button {
-    padding: 3px 9px;
-    font-size: 12px;
-  }
 }
 
 @media (max-width: 370px) {
