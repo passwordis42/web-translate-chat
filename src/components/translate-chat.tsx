@@ -476,7 +476,7 @@ export default function TranslateChat() {
       <header className="topbar">
         <div className="brand">
           <LogoMark />
-          <span>{copy.appName}</span>
+          <span className="brand-name">{copy.appName}</span>
         </div>
         <button type="button" className="lang-pill" onClick={() => setUiOpen(true)}>
           {copy.uiLangPrefix}

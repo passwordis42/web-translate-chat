@@ -76,6 +76,10 @@ button {
   min-width: 0;
 }
 
+.brand-name {
+  min-width: 0;
+}
+
 .brand-mark {
   width: 28px;
   height: 28px;
@@ -786,5 +790,35 @@ button {
 
   .pick-title {
     font-size: 24px;
+  }
+}
+
+@media (max-width: 520px) {
+  .topbar {
+    padding: 0 10px;
+    gap: 8px;
+  }
+
+  .brand {
+    gap: 6px;
+    font-size: 14px;
+    letter-spacing: 0;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .brand-name {
+    white-space: nowrap;
+  }
+
+  .brand-mark {
+    width: 22px;
+    height: 22px;
+  }
+
+  .lang-pill {
+    flex: none;
+    padding: 5px 7px;
+    font-size: 11px;
   }
 }
