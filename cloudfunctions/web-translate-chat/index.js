@@ -295,6 +295,23 @@ async function handleJoin(res, body) {
   sendJson(res, 200, { ok: true, notice, members });
 }
 
+/**
+ * 退出群：只删这名成员在 chat_members 里的一行，别人下次轮询时成员条里就没有他。
+ * 不写「某某已退出」，不动聊天消息。
+ */
+async function handleLeave(res, body) {
+  const groupCode = body.groupCode ?? body.group_code;
+  const memberId = normalizeId(body.memberId ?? body.member_id);
+  if (!validateGroupCode(groupCode) || !memberId) {
+    sendJson(res, 400, { ok: false, error: "bad_leave" });
+    return;
+  }
+  const db = database();
+  const { error } = await db.from("chat_members").delete().eq("group_code", groupCode).eq("member_id", memberId);
+  if (error) throw error;
+  sendJson(res, 200, { ok: true });
+}
+
 async function handleSend(res, body) {
   const groupCode = body.groupCode;
   const id = normalizeId(body.id);
@@ -479,7 +496,7 @@ const server = http.createServer(async (req, res) => {
       await handlePoll(res, url);
       return;
     }
-    if (req.method === "POST" && (path === "/messages" || path === "/translate" || path === "/join" || path === "/admin/clear")) {
+    if (req.method === "POST" && (path === "/messages" || path === "/translate" || path === "/join" || path === "/leave" || path === "/admin/clear")) {
       const body = await readJson(req);
       if (!body || typeof body !== "object") {
         sendJson(res, 400, { ok: false, error: "bad_json" });
@@ -487,6 +504,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (path === "/messages") await handleSend(res, body);
       else if (path === "/join") await handleJoin(res, body);
+      else if (path === "/leave") await handleLeave(res, body);
       else if (path === "/admin/clear") await handleAdminClear(res, body);
       else await handleTranslate(res, body);
       return;

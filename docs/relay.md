@@ -6,16 +6,16 @@
 
 `chat_messages.sender_name` 已在线上（迁移版本 `20261205013000`，只加了可空文本列，没有执行 002 里的长度约束）。线上函数已经返回发送者名称。
 
-## 管理员清空（待上线）
+## 管理员清空和退出群（待上线）
 
-进群提示和成员昵称已在线上（迁移版本 `20261205014000`）。仓库里的函数又多了 `POST /admin/clear` 和清空次数，要先改库、再更新函数：
+进群提示和成员昵称已在线上（迁移版本 `20261205014000`）。仓库里的函数又多了 `POST /admin/clear`、清空次数和 `POST /leave`，要先改库、再更新函数（`/leave` 只用已有的 `chat_members`，不需要新迁移）：
 
 1. 在该环境的 PostgreSQL 执行 `cloudfunctions/web-translate-chat/migrations/20261205020000_chat_clears.sql`。它只新建 `chat_clears` 表（`id` 自增、`cleared_at` 时间）并打开行级安全，不加策略，不动现有表和数据。
 2. 用 SCF `UpdateFunctionCode` 内联 `ZipFile` 更新已有的 `web-translate-chat-http`，不带 `Handler`。压缩包仍打 `cloudfunctions/web-translate-chat/`，这次改的只有 `index.js` 和 `logic.js`，依赖没变。不新建函数，不改环境变量里的密钥。
 
 顺序最好不反。万一函数先上了：收发和轮询照常，只是不带清空次数；`/admin/clear` 会在删任何数据之前因为找不到 `chat_clears` 报 500，网页提示清空失败。
 
-页面对旧函数兼容：`/admin/clear` 返回 404 时管理页提示「清空失败：云函数还没有清空功能」，不报成功；轮询没有 `clearEpoch` 时什么都不重置。
+页面对旧函数兼容：`/leave` 返回 404 时照常退出，只是成员条要等这名成员 24 小时没轮询才消失；`/admin/clear` 返回 404 时管理页提示「清空失败：云函数还没有清空功能」，不报成功；轮询没有 `clearEpoch` 时什么都不重置。
 
 ### 清空协议
 
@@ -24,6 +24,12 @@
 - 清空次数 `clearEpoch` 是 `chat_clears` 里最大的 `id`，一次都没清过是 `0`。`GET /cursor` 和 `GET /messages` 都多返回这一项。
 - 序号不重置。清空用的是删除，`chat_messages.seq` 接着往上走。
 - `POST /join` 多收一个可选的 `rejoin: true`：只恢复成员，不写进群提示。网页在清空后重新报到时用它。
+
+### 退出群
+
+- `POST /leave`，正文 `{ groupCode, memberId }`（也接受 `group_code`、`member_id`）。函数只删 `chat_members` 里这一行，返回 `{ ok: true }`。别的设备下次轮询时成员条里就没有这个人。
+- 不写「某某已退出」，不动 `chat_messages`。
+- 网页点「退出 / 退出する / Leave」后回到这个群的输码页，并清掉记住的群码 cookie 和显示名称（`wtc_display_name`）。本地聊天记录、接收位置和成员 ID（`wtc_member_id`，所有群共用，不跟某个群绑定）都留着。下次要重新输码、重新填名字；重新进群算新成员，会有一条新的进群提示。
 
 ### 清空后网页怎么做
 
@@ -52,7 +58,7 @@
 
 - 类型：HTTP 云函数，监听 `9000`。`scf_bootstrap` 使用 Node.js 18。
 - 建议运行时：`Nodejs18.15`。超时设到 60 秒，翻译可能超过默认的几秒。
-- 网关路径：`/web-translate-chat`。路径不透传，函数自己处理 `/messages`、`/translate`、`/join`、`/admin/clear`、`/cursor`、`/health`。函数也接受带此前缀的路径。
+- 网关路径：`/web-translate-chat`。路径不透传，函数自己处理 `/messages`、`/translate`、`/join`、`/leave`、`/admin/clear`、`/cursor`、`/health`。函数也接受带此前缀的路径。
 - 访问鉴权保持关闭。
 - 默认 HTTP 域名：`yishengstudio-001-d7d9opfc0d2452-1511649837.ap-shanghai.app.tcloudbase.com`。
 - 函数对 `https://passwordis42.github.io` 返回 `Access-Control-Allow-Origin`，以及 GET、POST、OPTIONS 和 `Content-Type`。公开测试页靠这组头。更新函数时保留它们。
