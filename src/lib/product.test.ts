@@ -7,16 +7,19 @@ import {
   APP_NAME,
   GROUPS,
   applyTranslation,
+  clearedSince,
   codeMatches,
   isBlank,
   mergeRelayMessages,
   normalizeStored,
   parseModelContent,
+  readCodeEntry,
   readCodeFromCookie,
   shouldRequestTranslation,
   showsEmptyState,
   shouldShowUiLanguageModal,
   speakerName,
+  wantsThirdDigit,
   type ChatMessage,
 } from "./logic";
 
@@ -58,6 +61,32 @@ describe("groups and codes", () => {
         assert.equal(GROUPS.some((group) => group.code === name), false);
       }
     }
+  });
+});
+
+describe("admin code and clears", () => {
+  it("opens a third box only after 88, never for a real group code", () => {
+    assert.equal(wantsThirdDigit("88"), true);
+    for (const code of ["11", "22", "33", "44", "55", "89", "8", ""]) assert.equal(wantsThirdDigit(code), false);
+  });
+
+  it("888 is the admin code from any group, two-digit codes behave as before", () => {
+    for (const group of GROUPS) {
+      assert.equal(readCodeEntry(group.id, "888"), "admin");
+      assert.equal(readCodeEntry(group.id, group.code), "ok");
+    }
+    assert.equal(readCodeEntry("g1", "88"), "wrong");
+    assert.equal(readCodeEntry("g1", "8"), "short");
+    assert.equal(readCodeEntry("g1", "889"), "wrong");
+  });
+
+  it("resets only when the cloud clear count differs from what this browser saw", () => {
+    assert.equal(clearedSince(null, null), false);
+    assert.equal(clearedSince(2, null), false);
+    assert.equal(clearedSince(null, 0), false);
+    assert.equal(clearedSince(null, 1), true);
+    assert.equal(clearedSince(1, 1), false);
+    assert.equal(clearedSince(1, 2), true);
   });
 });
 

@@ -13,23 +13,27 @@ import {
 import {
   GROUPS,
   LANGS,
+  ADMIN_CODE,
   applyTranslation,
-  codeMatches,
+  clearedSince,
   groupByCode,
   groupById,
   isBlank,
+  readCodeEntry,
   showsEmptyState,
   mergeRelayMessages,
   messagesForViewerLanguage,
   shouldRequestTranslation,
   shouldShowUiLanguageModal,
   speakerName,
+  wantsThirdDigit,
   type ChatMessage,
   type Lang,
   type Member,
 } from "@/lib/logic";
 import {
   POLL_INTERVAL_MS,
+  clearAllChats,
   joinGroup,
   markCursor,
   pollMessages,
@@ -40,6 +44,7 @@ import {
   addOwnId,
   clearGroupCookie,
   loadMessages,
+  readClearEpoch,
   readCursor,
   readDisplayName,
   readGroupCookie,
@@ -47,6 +52,8 @@ import {
   readOwnIds,
   readTrLang,
   readUiLang,
+  resetAfterClear,
+  saveClearEpoch,
   saveCursor,
   saveDisplayName,
   saveMessages,
@@ -165,10 +172,12 @@ export default function TranslateChat() {
   const [trLang, setTrLang] = useState<Lang | null>(null);
   const [draftTr, setDraftTr] = useState<Lang>("zh");
   const [trOpen, setTrOpen] = useState(false);
-  const [screen, setScreen] = useState<"list" | "code" | "chat">("list");
+  const [screen, setScreen] = useState<"list" | "code" | "chat" | "admin">("list");
   const [activeId, setActiveId] = useState<string | null>(null);
   const [codeFor, setCodeFor] = useState<string | null>(null);
-  const [digits, setDigits] = useState<[string, string]>(["", ""]);
+  const [digits, setDigits] = useState<[string, string, string]>(["", "", ""]);
+  const [adminConfirm, setAdminConfirm] = useState(false);
+  const [adminState, setAdminState] = useState<"idle" | "clearing" | "done" | "failed" | "unsupported">("idle");
   const [remember, setRemember] = useState(true);
   const [codeError, setCodeError] = useState("");
   const [byGroup, setByGroup] = useState<Record<string, ChatMessage[]>>({});
@@ -187,6 +196,8 @@ export default function TranslateChat() {
   const pullNow = useRef<(() => void) | null>(null);
   const nameConfirmed = useRef(false);
   const secondDigit = useRef<HTMLInputElement>(null);
+  const thirdDigit = useRef<HTMLInputElement>(null);
+  const rejoinGroups = useRef(new Set<string>());
   const composing = useRef(false);
   const scroller = useRef<HTMLDivElement>(null);
   const messagesRef = useRef<ChatMessage[]>([]);
@@ -194,6 +205,12 @@ export default function TranslateChat() {
   const uiDialog = useDialogFocus<HTMLDivElement>(uiOpen);
   const trDialog = useDialogFocus<HTMLDivElement>(trOpen);
   const nameDialog = useDialogFocus<HTMLFormElement>(nameOpen);
+  const clearDialog = useDialogFocus<HTMLDivElement>(adminConfirm);
+  const showThird = wantsThirdDigit(digits[0] + digits[1]) || digits[2] !== "";
+
+  useEffect(() => {
+    if (showThird) thirdDigit.current?.focus();
+  }, [showThird]);
 
   useEffect(() => {
     const savedUi = readUiLang();
@@ -267,14 +284,16 @@ export default function TranslateChat() {
         noticeId = crypto.randomUUID();
         noticeIds.current.set(key, noticeId);
       }
+      const rejoin = rejoinGroups.current.has(currentGroup.id);
       joinInflight.current = true;
       try {
-        const result = await joinGroup(currentGroup.code, memberId, name, noticeId);
+        const result = await joinGroup(currentGroup.code, memberId, name, noticeId, rejoin);
         if (!result.ok) {
           if (result.unsupported) joinUnsupported.current = true;
           return;
         }
         joinedKeys.current.add(key);
+        rejoinGroups.current.delete(currentGroup.id);
         if (stopped) return;
         setMembersByGroup((prev) => ({ ...prev, [currentGroup.id]: result.members }));
         const notice = result.notice;
@@ -296,14 +315,35 @@ export default function TranslateChat() {
       if (cursor == null) {
         const marked = await markCursor(currentGroup.code);
         if (stopped || !marked.ok) return;
-        if (readCursor(currentGroup.id) == null) saveCursor(currentGroup.id, marked.seq);
+        if (readCursor(currentGroup.id) == null) {
+          saveCursor(currentGroup.id, marked.seq);
+          if (marked.clearEpoch != null) saveClearEpoch(currentGroup.id, marked.clearEpoch);
+        }
         cursor = readCursor(currentGroup.id);
         if (cursor == null) return;
       }
+      const knownEpoch = readClearEpoch(currentGroup.id);
       await join();
       if (stopped || document.visibilityState !== "visible") return;
       const page = await pollMessages(currentGroup.code, cursor, targetLang, memberId);
       if (stopped || !page.ok) return;
+      // 同时在跑的另一次拉取已经按清空重置过，这一页是按旧位置拉的，丢掉。
+      if (readClearEpoch(currentGroup.id) !== knownEpoch) return;
+      if (page.clearEpoch != null && clearedSince(knownEpoch, page.clearEpoch)) {
+        resetAfterClear(currentGroup.id, page.clearEpoch);
+        for (const key of [...joinedKeys.current]) {
+          if (key.startsWith(`${currentGroup.id}:`)) {
+            joinedKeys.current.delete(key);
+            noticeIds.current.delete(key);
+          }
+        }
+        rejoinGroups.current.add(currentGroup.id);
+        setByGroup((prev) => ({ ...prev, [currentGroup.id]: [] }));
+        setMembersByGroup((prev) => ({ ...prev, [currentGroup.id]: page.members }));
+        void pull();
+        return;
+      }
+      if (page.clearEpoch != null && knownEpoch == null) saveClearEpoch(currentGroup.id, page.clearEpoch);
       if (page.members) {
         const members = page.members;
         setMembersByGroup((prev) => ({ ...prev, [currentGroup.id]: members }));
@@ -415,7 +455,7 @@ export default function TranslateChat() {
 
   function openCode(id: string) {
     setCodeFor(id);
-    setDigits(["", ""]);
+    setDigits(["", "", ""]);
     setCodeError("");
     setRemember(true);
     setScreen("code");
@@ -424,8 +464,17 @@ export default function TranslateChat() {
   function submitCode() {
     if (!codeFor) return;
     const typed = digits.join("");
-    const verdict = codeMatches(codeFor, typed);
+    const verdict = readCodeEntry(codeFor, typed);
     const copy = COPY[uiLang];
+    if (verdict === "admin") {
+      setCodeFor(null);
+      setDigits(["", "", ""]);
+      setCodeError("");
+      setAdminConfirm(false);
+      setAdminState("idle");
+      setScreen("admin");
+      return;
+    }
     if (verdict === "short") {
       setCodeError(copy.codeShort);
       return;
@@ -541,11 +590,12 @@ export default function TranslateChat() {
     void runTranslate(activeId, pending);
   }
 
-  function onDigit(index: 0 | 1, value: string) {
+  function onDigit(index: 0 | 1 | 2, value: string) {
     const digit = value.replace(/\D/g, "").slice(-1);
     setDigits((prev) => {
-      const next: [string, string] = [prev[0], prev[1]];
+      const next: [string, string, string] = [prev[0], prev[1], prev[2]];
       next[index] = digit;
+      if (!wantsThirdDigit(next[0] + next[1])) next[2] = "";
       return next;
     });
     setCodeError("");
@@ -556,9 +606,19 @@ export default function TranslateChat() {
     const text = event.clipboardData.getData("text").replace(/\D/g, "");
     if (text.length < 2) return;
     event.preventDefault();
-    setDigits([text[0], text[1]]);
+    const third = wantsThirdDigit(text.slice(0, 2)) ? (text[2] ?? "") : "";
+    setDigits([text[0], text[1], third]);
     setCodeError("");
-    secondDigit.current?.focus();
+    if (third) thirdDigit.current?.focus();
+    else secondDigit.current?.focus();
+  }
+
+  async function runClear() {
+    setAdminConfirm(false);
+    setAdminState("clearing");
+    const result = await clearAllChats(ADMIN_CODE);
+    if (result.ok) setAdminState("done");
+    else setAdminState(result.reason === "unsupported" ? "unsupported" : "failed");
   }
 
   if (!ready) return <div className="app" />;
@@ -587,7 +647,7 @@ export default function TranslateChat() {
         </button>
       </header>
 
-      <main data-testid={screen === "chat" ? "screen-chat" : screen === "code" ? "screen-code" : "screen-list"}>
+      <main data-testid={`screen-${screen}`}>
         {screen === "chat" && activeId ? (
           <section className="chat">
             <aside className="rail">
@@ -787,8 +847,8 @@ export default function TranslateChat() {
             </div>
           </section>
         ) : (
-          <div className={screen === "code" ? "stage" : "stage"}>
-            <div className={screen === "code" ? "home is-split" : "home"}>
+          <div className="stage">
+            <div className={screen === "code" || screen === "admin" ? "home is-split" : "home"}>
               <div className="group-column">
                 <h1 className="pick-title">{copy.pickTitle}</h1>
                 <p className="pick-lead">{copy.pickLead}</p>
@@ -861,11 +921,27 @@ export default function TranslateChat() {
                       onChange={(event) => onDigit(1, event.target.value)}
                       onKeyDown={(event) => {
                         if (event.key === "Backspace" && digits[1] === "") {
-                          setDigits([digits[0], ""]);
+                          setDigits([digits[0], "", ""]);
                         }
                       }}
                       onPaste={onPaste}
                     />
+                    {showThird ? (
+                      <input
+                        ref={thirdDigit}
+                        className="code-box is-extra"
+                        data-testid="digit-2"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        aria-label={copy.digit2}
+                        value={digits[2]}
+                        onChange={(event) => onDigit(2, event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Backspace" && digits[2] === "") secondDigit.current?.focus();
+                        }}
+                        onPaste={onPaste}
+                      />
+                    ) : null}
                   </div>
                   {codeError ? (
                     <p className="code-error" role="alert">
@@ -885,6 +961,41 @@ export default function TranslateChat() {
                   </button>
                   <p className="code-note">{copy.cookieNote}</p>
                 </form>
+              ) : null}
+              {screen === "admin" ? (
+                <section className="code-card admin-card" data-testid="admin">
+                  <button
+                    type="button"
+                    className="back-link"
+                    data-testid="admin-back"
+                    onClick={() => {
+                      setAdminConfirm(false);
+                      setScreen("list");
+                    }}
+                  >
+                    {copy.back}
+                  </button>
+                  <h2 className="code-title">{copy.adminTitle}</h2>
+                  <p className="code-lead">{copy.adminLead}</p>
+                  <button
+                    type="button"
+                    className="danger-btn"
+                    data-testid="admin-clear"
+                    disabled={adminState === "clearing"}
+                    onClick={() => setAdminConfirm(true)}
+                  >
+                    {adminState === "clearing" ? copy.adminClearing : copy.adminClear}
+                  </button>
+                  {adminState === "done" ? (
+                    <p className="admin-note is-ok" role="status" data-testid="admin-result">
+                      {copy.adminDone}
+                    </p>
+                  ) : adminState === "failed" || adminState === "unsupported" ? (
+                    <p className="admin-note is-fail" role="alert" data-testid="admin-result">
+                      {adminState === "unsupported" ? copy.adminUnsupported : copy.adminFailed}
+                    </p>
+                  ) : null}
+                </section>
               ) : null}
             </div>
           </div>
@@ -969,6 +1080,44 @@ export default function TranslateChat() {
             <button type="button" className="confirm" data-testid="tr-confirm" onClick={confirmTr}>
               {copy.confirm}
             </button>
+          </div>
+        </div>
+      ) : null}
+
+      {adminConfirm ? (
+        <div className="overlay">
+          <div
+            className="modal clear-modal"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="clear-title"
+            aria-describedby="clear-body"
+            data-testid="clear-confirm"
+            ref={clearDialog}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") setAdminConfirm(false);
+            }}
+          >
+            <h2 id="clear-title" className="modal-heading">
+              {copy.adminConfirmTitle}
+            </h2>
+            <p id="clear-body" className="modal-lead">
+              {copy.adminConfirmBody}
+            </p>
+            <div className="clear-actions">
+              <button
+                type="button"
+                className="ghost-btn"
+                data-testid="clear-cancel"
+                data-autofocus
+                onClick={() => setAdminConfirm(false)}
+              >
+                {copy.cancel}
+              </button>
+              <button type="button" className="danger-btn" data-testid="clear-yes" onClick={() => void runClear()}>
+                {copy.adminConfirmYes}
+              </button>
+            </div>
           </div>
         </div>
       ) : null}

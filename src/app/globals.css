@@ -163,7 +163,8 @@ button {
 @media (prefers-reduced-motion: reduce) {
   .sc-sway,
   .sc-drift,
-  .sc-twinkle {
+  .sc-twinkle,
+  .code-box.is-extra {
     animation: none;
   }
 }
@@ -560,6 +561,122 @@ main,
   margin: 14px 0 0;
   font-size: 12px;
   line-height: 1.6;
+}
+
+.code-box.is-extra {
+  border-style: dashed;
+  border-radius: 18px 12px 16px 20px;
+  animation: box-in 0.18s ease-out;
+}
+
+@keyframes box-in {
+  from {
+    opacity: 0;
+    transform: translateX(-8px) rotate(-4deg);
+  }
+}
+
+/* ---------- 管理 ---------- */
+
+.admin-card::before {
+  background: rgba(243, 163, 139, 0.8);
+  transform: rotate(-5deg);
+  left: 62%;
+}
+
+.danger-btn,
+.ghost-btn {
+  min-height: 54px;
+  padding: 8px 18px;
+  font-family: var(--hand);
+  font-size: 20px;
+  letter-spacing: 0.04em;
+  border: 2px solid var(--edge);
+  box-shadow: 0 4px 0 var(--edge);
+  transition:
+    transform 0.12s ease,
+    box-shadow 0.12s ease,
+    background 0.12s ease;
+}
+
+.danger-btn {
+  color: #fffaf1;
+  background: var(--fail-title);
+  border-radius: 20px 14px 22px 16px;
+}
+
+.admin-card .danger-btn {
+  width: 100%;
+  margin-top: 22px;
+}
+
+.danger-btn:hover:not(:disabled) {
+  background: #952f1c;
+}
+
+.ghost-btn {
+  color: var(--ink);
+  background: #fffdf7;
+  border-radius: 14px 20px 16px 22px;
+}
+
+.ghost-btn:hover {
+  background: var(--paper-3);
+}
+
+.danger-btn:active:not(:disabled),
+.ghost-btn:active {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 var(--edge);
+}
+
+.danger-btn:disabled {
+  opacity: 0.7;
+  cursor: progress;
+}
+
+.danger-btn:focus-visible,
+.ghost-btn:focus-visible {
+  outline: 2.5px dashed var(--act);
+  outline-offset: 3px;
+}
+
+.admin-note {
+  margin: 16px 0 0;
+  padding: 10px 12px;
+  border: 1.5px dashed currentColor;
+  border-radius: var(--r-c);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.admin-note.is-ok {
+  color: var(--leaf);
+  background: var(--leaf-soft);
+}
+
+.admin-note.is-fail {
+  color: var(--fail-ink);
+  background: var(--fail);
+}
+
+.clear-modal {
+  width: min(460px, 100%);
+}
+
+.clear-modal::before {
+  background: rgba(243, 163, 139, 0.8);
+}
+
+.clear-actions {
+  display: flex;
+  gap: 12px;
+  margin-top: 22px;
+}
+
+.clear-actions > * {
+  flex: 1;
+  min-width: 0;
 }
 
 /* ---------- 弹窗 ---------- */

@@ -20,6 +20,10 @@ export function cursorKey(groupId: string): string {
   return `wtc_cursor_${groupId}`;
 }
 
+export function epochKey(groupId: string): string {
+  return `wtc_clear_${groupId}`;
+}
+
 export function ownKey(groupId: string): string {
   return `wtc_own_${groupId}`;
 }
@@ -133,4 +137,30 @@ export function addOwnId(groupId: string, id: string) {
   if (!ids.includes(id)) {
     localStorage.setItem(ownKey(groupId), JSON.stringify([...ids, id]));
   }
+}
+
+export function readClearEpoch(groupId: string): number | null {
+  try {
+    const value = localStorage.getItem(epochKey(groupId));
+    if (value == null || value === "") return null;
+    const epoch = Number(value);
+    return Number.isInteger(epoch) && epoch >= 0 ? epoch : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveClearEpoch(groupId: string, epoch: number) {
+  localStorage.setItem(epochKey(groupId), String(epoch));
+}
+
+/**
+ * 管理员清空后：丢掉本地聊天记录，接收位置归零，记下新的清空次数。
+ * 云端序号不重置，从 0 往后拉只会拿到清空之后的新行；就算以后重置了序号，从 0 拉也对。
+ * 自己发过的消息 ID 留着，清空后刚发出的那条从云端拉回来时仍认得是自己的。
+ */
+export function resetAfterClear(groupId: string, epoch: number) {
+  localStorage.removeItem(historyKey(groupId));
+  saveCursor(groupId, 0);
+  saveClearEpoch(groupId, epoch);
 }

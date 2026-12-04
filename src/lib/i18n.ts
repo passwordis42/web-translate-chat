@@ -43,6 +43,18 @@ export type Copy = {
   codeShort: string;
   digit0: string;
   digit1: string;
+  digit2: string;
+  adminTitle: string;
+  adminLead: string;
+  adminClear: string;
+  adminClearing: string;
+  adminDone: string;
+  adminFailed: string;
+  adminUnsupported: string;
+  adminConfirmTitle: string;
+  adminConfirmBody: string;
+  adminConfirmYes: string;
+  cancel: string;
   uiHint: string;
   confirm: string;
   trKicker: string;
@@ -99,6 +111,18 @@ const zh: Copy = {
   codeShort: "请输入两位数字。",
   digit0: "群组码第一位",
   digit1: "群组码第二位",
+  digit2: "管理码第三位",
+  adminTitle: "管理",
+  adminLead: "这里只能做一件事：清空五个群的全部聊天记录。",
+  adminClear: "清空所有聊天记录",
+  adminClearing: "正在清空…",
+  adminDone: "已清空。五个群的消息、进群提示和成员都删掉了，大家的浏览器下次刷新消息时会清掉本地记录。",
+  adminFailed: "清空失败，记录没有删。请稍后再试。",
+  adminUnsupported: "清空失败：云函数还没有清空功能，记录没有删。",
+  adminConfirmTitle: "真的要清空吗？",
+  adminConfirmBody: "五个群的所有消息、译文、进群提示和成员都会删掉，每个人浏览器里的记录也会跟着清掉。删了找不回来。",
+  adminConfirmYes: "确定清空",
+  cancel: "取消",
   uiHint: "这里只改网页上的按钮和提示，不改聊天译文。进群后再选译文语言。",
   confirm: "确定",
   trKicker: "聊天译文语言",
@@ -155,6 +179,18 @@ const ja: Copy = {
   codeShort: "数字を二桁入力してください。",
   digit0: "コードの一桁目",
   digit1: "コードの二桁目",
+  digit2: "管理コードの三桁目",
+  adminTitle: "管理",
+  adminLead: "ここでできるのは、五つのグループのチャット履歴をすべて消すことだけです。",
+  adminClear: "チャット履歴をすべて消す",
+  adminClearing: "消しています…",
+  adminDone: "消しました。五つのグループのメッセージ、入室のお知らせ、メンバーを削除しました。みんなのブラウザも次の受信で手元の履歴を消します。",
+  adminFailed: "消せませんでした。履歴は残っています。しばらくしてからもう一度試してください。",
+  adminUnsupported: "消せませんでした。クラウド関数にまだ消去の機能がありません。履歴は残っています。",
+  adminConfirmTitle: "本当にすべて消しますか？",
+  adminConfirmBody: "五つのグループのメッセージ、訳文、入室のお知らせ、メンバーをすべて削除します。みんなのブラウザの履歴も消えます。元に戻せません。",
+  adminConfirmYes: "すべて消す",
+  cancel: "やめる",
   uiHint: "ここで変わるのはページ上のボタンと案内だけです。チャットの原文と訳文は変わりません。グループに入ってから訳文の言語を選びます。",
   confirm: "確定",
   trKicker: "チャットの訳文言語",
@@ -211,6 +247,18 @@ const en: Copy = {
   codeShort: "Enter two digits.",
   digit0: "First digit",
   digit1: "Second digit",
+  digit2: "Third digit of the admin code",
+  adminTitle: "Admin",
+  adminLead: "There is one thing you can do here: clear the chat history of all five groups.",
+  adminClear: "Clear all chat history",
+  adminClearing: "Clearing…",
+  adminDone: "Cleared. Messages, join notices and members in all five groups are gone. Everyone's browser clears its local history on its next check.",
+  adminFailed: "Could not clear. Nothing was deleted. Try again later.",
+  adminUnsupported: "Could not clear: the cloud function cannot clear yet. Nothing was deleted.",
+  adminConfirmTitle: "Clear everything?",
+  adminConfirmBody: "This deletes every message, translation, join notice and member in all five groups, and everyone's browser clears its copy too. It cannot be undone.",
+  adminConfirmYes: "Clear everything",
+  cancel: "Cancel",
   uiHint: "This only changes buttons and prompts on the page. It does not change chat wording. Choose the translation language after you enter a group.",
   confirm: "OK",
   trKicker: "Chat translation language",

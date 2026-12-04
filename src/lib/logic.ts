@@ -120,6 +120,33 @@ export function codeMatches(groupId: string, digits: string): "short" | "wrong" 
   return "ok";
 }
 
+/** 管理员清空用的码。和群码一样写在页面里，只防手滑。 */
+export const ADMIN_CODE = "888";
+
+/** 两位已经输满，但它不是群码、又是管理码的开头（88）：再给一格，不当作错码拦下。 */
+export function wantsThirdDigit(twoDigits: string): boolean {
+  return (
+    /^\d{2}$/.test(twoDigits) &&
+    ADMIN_CODE.startsWith(twoDigits) &&
+    !GROUPS.some((group) => group.code === twoDigits)
+  );
+}
+
+export function readCodeEntry(groupId: string, typed: string): "short" | "wrong" | "ok" | "admin" {
+  if (typed === ADMIN_CODE) return "admin";
+  if (typed.length > 2) return "wrong";
+  return codeMatches(groupId, typed);
+}
+
+/**
+ * 云函数返回的清空次数和这台浏览器记下的不同，说明管理员清空过。
+ * 没记过的按 0 算：清空功能上线前就进群的浏览器，第一次看到清空次数大于 0 也要重置。
+ * 旧版云函数不带清空次数（null），什么都不做。
+ */
+export function clearedSince(known: number | null, remote: number | null): boolean {
+  return remote != null && remote !== (known ?? 0);
+}
+
 /** 每次打开页面都要出现界面语言弹窗，包括已记住群组码、已选过界面语言。 */
 export function shouldShowUiLanguageModal(): boolean {
   return true;

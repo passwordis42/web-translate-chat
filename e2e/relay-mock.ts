@@ -21,11 +21,25 @@ type Translation = {
   targetLang: string;
 };
 
-export function createRelay(options: { joinSupported?: boolean } = {}) {
+/** clearSupported 为 false 时模拟还没有清空功能的旧云函数：没有清空次数，/admin/clear 返回 404。 */
+export function createRelay(options: { joinSupported?: boolean; clearSupported?: boolean } = {}) {
   const joinSupported = options.joinSupported ?? true;
+  const clearSupported = options.clearSupported ?? true;
   let seq = 0;
+  let clearEpoch = 0;
   const rows: Row[] = [];
   const members: MemberRow[] = [];
+  const clearCalls: unknown[] = [];
+  const withEpoch = (data: Record<string, unknown>) => (clearSupported ? { ...data, clearEpoch } : data);
+
+  /** 和云函数一样：删掉五个群的行和成员，序号不重置，清空次数加一。resetSeq 模拟序号被重置的库。 */
+  function clearAll(clearOptions: { resetSeq?: boolean } = {}) {
+    if (clearOptions.resetSeq) seq = 0;
+    rows.splice(0, rows.length);
+    members.splice(0, members.length);
+    translations.clear();
+    clearEpoch += 1;
+  }
 
   function memberList(groupCode: string | null, memberId: string | null) {
     return members
@@ -60,7 +74,7 @@ export function createRelay(options: { joinSupported?: boolean } = {}) {
     if (request.method() === "GET" && path === "/cursor") {
       const code = url.searchParams.get("groupCode");
       const max = rows.filter((row) => row.groupCode === code).reduce((highest, row) => Math.max(highest, row.seq), 0);
-      await json(200, { ok: true, seq: max });
+      await json(200, withEpoch({ ok: true, seq: max }));
       return;
     }
     if (request.method() === "GET" && path === "/messages") {
@@ -71,10 +85,10 @@ export function createRelay(options: { joinSupported?: boolean } = {}) {
         .filter((row) => row.groupCode === code && row.seq > after)
         .map((row) => message(row, lang));
       if (!joinSupported) {
-        await json(200, { ok: true, messages });
+        await json(200, withEpoch({ ok: true, messages }));
         return;
       }
-      await json(200, { ok: true, messages, members: memberList(code, url.searchParams.get("memberId")) });
+      await json(200, withEpoch({ ok: true, messages, members: memberList(code, url.searchParams.get("memberId")) }));
       return;
     }
     const body = request.postDataJSON() as {
@@ -85,7 +99,19 @@ export function createRelay(options: { joinSupported?: boolean } = {}) {
       authorName?: string;
       memberId?: string;
       name?: string;
+      rejoin?: boolean;
+      code?: string;
     };
+    if (request.method() === "POST" && path === "/admin/clear" && clearSupported) {
+      clearCalls.push(body);
+      if (body.code !== "888") {
+        await json(403, { ok: false, error: "bad_admin_code" });
+        return;
+      }
+      clearAll();
+      await json(200, { ok: true, clearEpoch });
+      return;
+    }
     if (request.method() === "POST" && path === "/join" && joinSupported) {
       const code = String(body.groupCode);
       const memberId = String(body.memberId);
@@ -95,7 +121,7 @@ export function createRelay(options: { joinSupported?: boolean } = {}) {
       if (existing) existing.name = name;
       else members.push({ groupCode: code, memberId, name, joinedAt: new Date().toISOString() });
       let notice = null;
-      if (changed) {
+      if (changed && body.rejoin !== true) {
         let row = rows.find((item) => item.id === body.id);
         if (!row) {
           seq += 1;
@@ -169,5 +195,5 @@ export function createRelay(options: { joinSupported?: boolean } = {}) {
     await json(404, { ok: false, error: "not_found" });
   }
 
-  return { handle, rows };
+  return { handle, rows, members, clearAll, clearCalls, epoch: () => clearEpoch };
 }

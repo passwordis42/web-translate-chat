@@ -10,15 +10,20 @@ export type SendResult =
   | { ok: true; seq: number; createdAt: string; duplicate: boolean }
   | { ok: false };
 
-/** members 为空表示云函数还是旧版本，没有返回成员。 */
-export type PollResult = { ok: true; messages: RemoteMessage[]; members: Member[] | null } | { ok: false };
+/** members、clearEpoch 为 null 表示云函数还是旧版本，没有返回这一项。 */
+export type PollResult =
+  | { ok: true; messages: RemoteMessage[]; members: Member[] | null; clearEpoch: number | null }
+  | { ok: false };
 
 /** unsupported：云函数还没有进群接口，不用再试。 */
 export type JoinResult =
   | { ok: true; notice: RemoteMessage | null; members: Member[] }
   | { ok: false; unsupported: boolean };
 
-export type CursorResult = { ok: true; seq: number } | { ok: false };
+export type CursorResult = { ok: true; seq: number; clearEpoch: number | null } | { ok: false };
+
+/** unsupported：云函数还没有清空接口（404）。denied：管理码不对。 */
+export type ClearResult = { ok: true } | { ok: false; reason: "unsupported" | "denied" | "error" };
 
 export type TranslateResult =
   | { ok: true; message: RemoteMessage }
@@ -49,6 +54,10 @@ function asMessage(value: unknown): RemoteMessage | null {
   };
 }
 
+function asEpoch(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null;
+}
+
 function asMembers(value: unknown): Member[] | null {
   if (!Array.isArray(value)) return null;
   return value.flatMap((item) => {
@@ -60,12 +69,19 @@ function asMembers(value: unknown): Member[] | null {
   });
 }
 
-export async function joinGroup(groupCode: string, memberId: string, name: string, id: string): Promise<JoinResult> {
+/** rejoin：清空后重新报到，只恢复成员，不发进群提示。 */
+export async function joinGroup(
+  groupCode: string,
+  memberId: string,
+  name: string,
+  id: string,
+  rejoin = false,
+): Promise<JoinResult> {
   try {
     const response = await fetch(`${RELAY_BASE}/join`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ groupCode, memberId, name, id }),
+      body: JSON.stringify(rejoin ? { groupCode, memberId, name, id, rejoin } : { groupCode, memberId, name, id }),
     });
     if (response.status === 404) return { ok: false, unsupported: true };
     if (!response.ok) return { ok: false, unsupported: false };
@@ -102,9 +118,9 @@ export async function markCursor(groupCode: string): Promise<CursorResult> {
   try {
     const response = await fetch(`${RELAY_BASE}/cursor?groupCode=${encodeURIComponent(groupCode)}`);
     if (!response.ok) return { ok: false };
-    const data = (await readJson(response)) as { seq?: unknown } | null;
+    const data = (await readJson(response)) as { seq?: unknown; clearEpoch?: unknown } | null;
     if (!data || typeof data.seq !== "number") return { ok: false };
-    return { ok: true, seq: data.seq };
+    return { ok: true, seq: data.seq, clearEpoch: asEpoch(data.clearEpoch) };
   } catch {
     return { ok: false };
   }
@@ -125,10 +141,10 @@ export async function pollMessages(
     });
     const response = await fetch(`${RELAY_BASE}/messages?${query.toString()}`);
     if (!response.ok) return { ok: false };
-    const data = (await readJson(response)) as { messages?: unknown; members?: unknown } | null;
+    const data = (await readJson(response)) as { messages?: unknown; members?: unknown; clearEpoch?: unknown } | null;
     if (!data || !Array.isArray(data.messages)) return { ok: false };
     const messages = data.messages.map(asMessage).filter((item): item is RemoteMessage => item !== null);
-    return { ok: true, messages, members: asMembers(data.members) };
+    return { ok: true, messages, members: asMembers(data.members), clearEpoch: asEpoch(data.clearEpoch) };
   } catch {
     return { ok: false };
   }
@@ -148,5 +164,23 @@ export async function translateOnServer(groupCode: string, id: string, targetLan
     return { ok: true, message };
   } catch {
     return { ok: false };
+  }
+}
+
+export async function clearAllChats(code: string): Promise<ClearResult> {
+  try {
+    const response = await fetch(`${RELAY_BASE}/admin/clear`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code }),
+    });
+    if (response.status === 404) return { ok: false, reason: "unsupported" };
+    if (response.status === 403) return { ok: false, reason: "denied" };
+    if (!response.ok) return { ok: false, reason: "error" };
+    const data = (await readJson(response)) as { ok?: unknown; clearEpoch?: unknown } | null;
+    if (data?.ok !== true || asEpoch(data.clearEpoch) == null) return { ok: false, reason: "error" };
+    return { ok: true };
+  } catch {
+    return { ok: false, reason: "error" };
   }
 }
