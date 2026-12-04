@@ -15,7 +15,8 @@ async function enterGroupOne(page: Page, name: string) {
   await marked;
   await page.getByTestId("name-input").fill(name);
   await page.getByTestId("name-confirm").click();
-  await expect(page.getByTestId("empty")).toBeVisible();
+  await expect(page.getByTestId("name-title")).toHaveCount(0);
+  await expect(page.getByTestId("draft")).toBeVisible();
 }
 
 test("a second browser receives a new message after it returns to the foreground", async ({ browser }) => {
@@ -108,7 +109,8 @@ test("both devices see who joined and the member nicknames", async ({ browser })
   await expect(pageA.getByTestId("join-note").filter({ hasText: "chiyu 进入了这个聊天" })).toHaveCount(1);
   await expect(pageA.getByTestId("member")).toHaveCount(2);
   await expect(pageA.getByTestId("members")).toContainText("chiyu");
-  await expect(pageA.getByTestId("empty")).toBeVisible();
+  await expect(pageA.getByTestId("empty")).toHaveCount(0);
+  await expect(pageB.getByTestId("empty")).toHaveCount(0);
 
   await pageB.getByTestId("draft").fill("hello kai");
   await pageB.getByTestId("draft").press("Enter");
@@ -128,10 +130,40 @@ test("an older relay without join support still lets people chat", async ({ brow
   const page = await context.newPage();
   await page.route(RELAY_GLOB, (route) => relay.handle(route));
   await enterGroupOne(page, "kai");
+  await expect(page.getByTestId("empty")).toBeVisible();
   await page.getByTestId("draft").fill("still works");
   await page.getByTestId("draft").press("Enter");
   await expect(page.getByTestId("bubble").filter({ hasText: "still works" }).getByText("已发送")).toBeVisible();
   await expect(page.getByTestId("members")).toHaveCount(0);
   await expect(page.getByTestId("join-note")).toHaveCount(0);
   await context.close();
+});
+
+test("the chat paper leaves the evening scenery visible around it", async ({ browser }) => {
+  test.setTimeout(60_000);
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 390, height: 844 },
+  ]) {
+    const relay = createRelay();
+    const context = await browser.newContext({ viewport });
+    const page = await context.newPage();
+    await page.route(RELAY_GLOB, (route) => relay.handle(route));
+    await enterGroupOne(page, "kai");
+    await expect(page.locator(".scenery svg")).toBeVisible();
+    const thread = (await page.locator(".thread").boundingBox())!;
+    const topbar = (await page.locator(".topbar").boundingBox())!;
+    expect(thread.x, `${viewport.width}`).toBeGreaterThanOrEqual(10);
+    expect(viewport.width - (thread.x + thread.width), `${viewport.width}`).toBeGreaterThanOrEqual(10);
+    expect(thread.y - (topbar.y + topbar.height), `${viewport.width}`).toBeGreaterThanOrEqual(10);
+    expect(viewport.height - (thread.y + thread.height), `${viewport.width}`).toBeGreaterThanOrEqual(16);
+    const paper = await page.locator(".thread").evaluate((node) => {
+      const style = getComputedStyle(node);
+      return { background: style.backgroundColor, border: style.borderTopWidth };
+    });
+    const alpha = Number(paper.background.match(/rgba\([^)]*,\s*([\d.]+)\)/)?.[1] ?? 1);
+    expect(alpha).toBeLessThan(0.9);
+    expect(paper.border).not.toBe("0px");
+    await context.close();
+  }
 });

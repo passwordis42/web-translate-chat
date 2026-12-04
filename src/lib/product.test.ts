@@ -8,13 +8,13 @@ import {
   GROUPS,
   applyTranslation,
   codeMatches,
-  hasConversation,
   isBlank,
   mergeRelayMessages,
   normalizeStored,
   parseModelContent,
   readCodeFromCookie,
   shouldRequestTranslation,
+  showsEmptyState,
   shouldShowUiLanguageModal,
   speakerName,
   type ChatMessage,
@@ -272,10 +272,11 @@ describe("join notices", () => {
     assert.equal(merged.cursor, 7);
   });
 
-  it("still shows the empty chat hint when only join notices exist", () => {
+  it("hides the empty chat hint once a join notice is in the list", () => {
     const merged = mergeRelayMessages([], [notice], new Set(), "zh");
-    assert.equal(hasConversation(merged.messages), false);
-    assert.equal(hasConversation([...merged.messages, sample]), true);
+    assert.equal(showsEmptyState([]), true);
+    assert.equal(showsEmptyState(merged.messages), false);
+    assert.equal(showsEmptyState([...merged.messages, sample]), false);
   });
 
   it("puts the entered name into the notice copy in every interface language", () => {

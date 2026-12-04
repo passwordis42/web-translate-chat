@@ -15,8 +15,8 @@ import {
   codeMatches,
   groupByCode,
   groupById,
-  hasConversation,
   isBlank,
+  showsEmptyState,
   mergeRelayMessages,
   messagesForViewerLanguage,
   shouldRequestTranslation,
@@ -206,7 +206,7 @@ export default function TranslateChat() {
   );
   messagesRef.current = messages;
   const members = activeId ? (membersByGroup[activeId] ?? null) : null;
-  const conversation = hasConversation(messages);
+  const empty = showsEmptyState(messages);
 
   useEffect(() => {
     const node = scroller.current;
@@ -643,7 +643,7 @@ export default function TranslateChat() {
                   </ul>
                 </div>
               ) : null}
-              <div className={conversation ? "scroller" : "scroller is-empty"} ref={scroller}>
+              <div className={empty ? "scroller is-empty" : "scroller"} ref={scroller}>
                 {messages.map((message, index) => {
                     const showDay = index === 0 || dayKey(message.createdAt) !== dayKey(messages[index - 1].createdAt);
                     const day = showDay ? (
@@ -731,13 +731,13 @@ export default function TranslateChat() {
                       </div>
                     );
                   })}
-                {conversation ? null : (
+                {empty ? (
                   <div className="empty" data-testid="empty">
                     <div className="empty-ghost" />
                     <h2 className="empty-title">{copy.emptyTitle}</h2>
                     <p className="empty-body">{copy.emptyBody}</p>
                   </div>
-                )}
+                ) : null}
               </div>
               <form
                 className="composer"

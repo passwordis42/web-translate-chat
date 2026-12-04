@@ -72,8 +72,9 @@ test("language gate, codes, layout, failure, and local history", async ({ page }
   await page.getByTestId("name-input").fill("七U");
   await page.getByTestId("name-confirm").click();
 
-  await expect(page.getByTestId("empty")).toBeVisible();
-  await page.screenshot({ path: `${shots}/empty.png` });
+  await expect(page.getByTestId("join-note").filter({ hasText: "七U 进入了这个聊天" })).toHaveCount(1);
+  await expect(page.getByTestId("empty")).toHaveCount(0);
+  await page.screenshot({ path: `${shots}/join-only.png` });
   await page.getByTestId("draft").fill("   ");
   await page.getByTestId("draft").press("Enter");
   await expect(page.getByTestId("bubble")).toHaveCount(0);

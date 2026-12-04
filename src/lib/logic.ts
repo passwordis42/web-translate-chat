@@ -68,8 +68,9 @@ export function shouldRequestTranslation(
   return message.kind !== "join" && !message.mine && message.delivery === "sent" && message.status === "pending";
 }
 
-export function hasConversation(messages: Pick<ChatMessage, "kind">[]): boolean {
-  return messages.some((message) => message.kind !== "join");
+/** 进群提示也算聊天里已有的内容，有任何一条就不再显示空状态。 */
+export function showsEmptyState(messages: readonly unknown[]): boolean {
+  return messages.length === 0;
 }
 
 export function speakerName(
