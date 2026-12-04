@@ -1,0 +1,786 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent } from "react";
+import {
+  COPY,
+  GROUP_NAMES,
+  OPTION_LABEL,
+  optionSubtitle,
+  translatedLabel,
+} from "@/lib/i18n";
+import {
+  GROUPS,
+  LANGS,
+  applyTranslation,
+  codeMatches,
+  groupByCode,
+  groupById,
+  isBlank,
+  mergeRelayMessages,
+  shouldShowUiLanguageModal,
+  type ChatMessage,
+  type Lang,
+} from "@/lib/logic";
+import { POLL_INTERVAL_MS, markCursor, pollMessages, postMessage, translateOnServer } from "@/lib/relay";
+import {
+  addOwnId,
+  clearGroupCookie,
+  loadMessages,
+  readCursor,
+  readGroupCookie,
+  readOwnIds,
+  readTrLang,
+  readUiLang,
+  saveCursor,
+  saveMessages,
+  saveTrLang,
+  saveUiLang,
+  writeGroupCookie,
+} from "@/lib/storage";
+import { LockIcon, LogoMark } from "./icons";
+
+const HTML_LANG: Record<Lang, string> = {
+  zh: "zh-CN",
+  ja: "ja",
+  en: "en",
+};
+
+function enterHeading(lang: Lang, name: string) {
+  if (lang === "en") return `Enter ${name}`;
+  if (lang === "ja") return `${name}に入る`;
+  return `进入${name}`;
+}
+
+function groupName(lang: Lang, id: string) {
+  const index = GROUPS.findIndex((group) => group.id === id);
+  return index >= 0 ? GROUP_NAMES[lang][index] : "";
+}
+
+function dayKey(stamp: number) {
+  const date = new Date(stamp);
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
+
+function clock(stamp: number, lang: Lang) {
+  return new Date(stamp).toLocaleTimeString(HTML_LANG[lang], {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
+function dayLabel(stamp: number, lang: Lang, today: string) {
+  const date = new Date(stamp);
+  const now = new Date();
+  const same =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  if (same) return today;
+  return date.toLocaleDateString(HTML_LANG[lang], {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+function useDialogFocus(open: boolean) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const root = ref.current;
+    if (!root) return;
+    const items = () =>
+      Array.from(
+        root.querySelectorAll<HTMLElement>("button, input, [href], [tabindex]:not([tabindex='-1'])"),
+      ).filter((node) => !node.hasAttribute("disabled"));
+    const preferred = root.querySelector<HTMLElement>("[data-autofocus]");
+    (preferred ?? items()[0])?.focus();
+    function onKey(event: KeyboardEvent) {
+      if (event.key !== "Tab") return;
+      const list = items();
+      if (list.length === 0) return;
+      const first = list[0];
+      const last = list[list.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open]);
+  return ref;
+}
+
+export default function TranslateChat() {
+  const [ready, setReady] = useState(false);
+  const [uiLang, setUiLang] = useState<Lang>("zh");
+  const [uiOpen, setUiOpen] = useState(shouldShowUiLanguageModal());
+  const [trLang, setTrLang] = useState<Lang | null>(null);
+  const [draftTr, setDraftTr] = useState<Lang>("zh");
+  const [trOpen, setTrOpen] = useState(false);
+  const [screen, setScreen] = useState<"list" | "code" | "chat">("list");
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [codeFor, setCodeFor] = useState<string | null>(null);
+  const [digits, setDigits] = useState<[string, string]>(["", ""]);
+  const [remember, setRemember] = useState(true);
+  const [codeError, setCodeError] = useState("");
+  const [byGroup, setByGroup] = useState<Record<string, ChatMessage[]>>({});
+  const [draft, setDraft] = useState("");
+  const gatePassed = useRef(false);
+  const secondDigit = useRef<HTMLInputElement>(null);
+  const composing = useRef(false);
+  const scroller = useRef<HTMLDivElement>(null);
+  const messagesRef = useRef<ChatMessage[]>([]);
+  const inflight = useRef(new Set<string>());
+  const uiDialog = useDialogFocus(uiOpen);
+  const trDialog = useDialogFocus(trOpen);
+
+  useEffect(() => {
+    const savedUi = readUiLang();
+    if (savedUi) setUiLang(savedUi);
+    const savedTr = readTrLang();
+    setTrLang(savedTr);
+    const code = readGroupCookie();
+    const group = code ? groupByCode(code) : null;
+    if (group) {
+      setActiveId(group.id);
+      setScreen("chat");
+      setByGroup((prev) => ({ ...prev, [group.id]: prev[group.id] ?? loadMessages(group.id) }));
+    }
+    setUiOpen(true);
+    setReady(true);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.lang = HTML_LANG[uiLang];
+    document.title = COPY[uiLang].appName;
+  }, [uiLang]);
+
+  const messages = useMemo(
+    () => (activeId ? (byGroup[activeId] ?? []) : []),
+    [activeId, byGroup],
+  );
+  messagesRef.current = messages;
+
+  useEffect(() => {
+    const node = scroller.current;
+    if (node) node.scrollTop = node.scrollHeight;
+  }, [messages, screen, trOpen]);
+
+  const pendingKey = messages
+    .filter((message) => message.delivery === "sent" && message.status === "pending")
+    .map((message) => `${message.id}:${message.targetLang}`)
+    .join(",");
+
+  useEffect(() => {
+    if (screen !== "chat" || !activeId || !trLang || !pendingKey) return;
+    for (const message of messagesRef.current) {
+      if (message.delivery === "sent" && message.status === "pending" && message.targetLang === trLang) {
+        void runTranslate(activeId, message);
+      }
+    }
+    // runTranslate is stable enough for this list of pending ids.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingKey, screen, activeId, trLang]);
+
+  useEffect(() => {
+    if (screen !== "chat" || !activeId || !trLang) return;
+    const group = groupById(activeId);
+    if (!group) return;
+    const currentGroup = group;
+    const targetLang = trLang;
+    let stopped = false;
+    let timer = 0;
+
+    async function pull() {
+      if (stopped || document.visibilityState !== "visible") return;
+      const cursor = readCursor(currentGroup.id);
+      if (cursor == null) {
+        const marked = await markCursor(currentGroup.code);
+        if (stopped || !marked.ok) return;
+        if (readCursor(currentGroup.id) == null) saveCursor(currentGroup.id, marked.seq);
+        return;
+      }
+      const page = await pollMessages(currentGroup.code, cursor, targetLang);
+      if (stopped || !page.ok || page.messages.length === 0) return;
+      const own = new Set(readOwnIds(currentGroup.id));
+      setByGroup((prev) => {
+        const merged = mergeRelayMessages(prev[currentGroup.id] ?? [], page.messages, own);
+        saveMessages(currentGroup.id, merged.messages);
+        if (merged.cursor != null) {
+          const known = readCursor(currentGroup.id);
+          saveCursor(currentGroup.id, known == null ? merged.cursor : Math.max(known, merged.cursor));
+        }
+        return { ...prev, [currentGroup.id]: merged.messages };
+      });
+    }
+
+    const kick = () => {
+      void pull();
+    };
+    kick();
+    const loop = () => {
+      timer = window.setTimeout(async () => {
+        await pull();
+        if (!stopped) loop();
+      }, POLL_INTERVAL_MS);
+    };
+    loop();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") kick();
+    };
+    window.addEventListener("online", kick);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+      window.removeEventListener("online", kick);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [screen, activeId, trLang]);
+
+  function confirmUi() {
+    saveUiLang(uiLang);
+    setUiOpen(false);
+    if (gatePassed.current) return;
+    gatePassed.current = true;
+    const code = readGroupCookie();
+    const group = code ? groupByCode(code) : null;
+    if (group) enterGroup(group.id, !readTrLang());
+  }
+
+  function enterGroup(id: string, askTr: boolean) {
+    setActiveId(id);
+    setCodeFor(null);
+    setScreen("chat");
+    setByGroup((prev) => ({ ...prev, [id]: prev[id] ?? loadMessages(id) }));
+    if (askTr) {
+      setDraftTr(readTrLang() ?? "zh");
+      setTrOpen(true);
+    }
+  }
+
+  function confirmTr() {
+    setTrLang(draftTr);
+    saveTrLang(draftTr);
+    setTrOpen(false);
+  }
+
+  function openCode(id: string) {
+    setCodeFor(id);
+    setDigits(["", ""]);
+    setCodeError("");
+    setRemember(true);
+    setScreen("code");
+  }
+
+  function submitCode() {
+    if (!codeFor) return;
+    const typed = digits.join("");
+    const verdict = codeMatches(codeFor, typed);
+    const copy = COPY[uiLang];
+    if (verdict === "short") {
+      setCodeError(copy.codeShort);
+      return;
+    }
+    if (verdict === "wrong") {
+      setCodeError(copy.codeWrong);
+      return;
+    }
+    if (remember) writeGroupCookie(typed);
+    else clearGroupCookie();
+    enterGroup(codeFor, !readTrLang());
+  }
+
+  function updateMessage(groupId: string, id: string, next: ChatMessage) {
+    setByGroup((prev) => {
+      const list = prev[groupId] ?? [];
+      const updated = list.map((item) => (item.id === id ? next : item));
+      saveMessages(groupId, updated);
+      return { ...prev, [groupId]: updated };
+    });
+  }
+
+  async function runTranslate(groupId: string, message: ChatMessage) {
+    const group = groupById(groupId);
+    if (!group || message.delivery !== "sent") return;
+    const key = `${message.id}:${message.targetLang}`;
+    if (inflight.current.has(key)) return;
+    inflight.current.add(key);
+    try {
+      const result = await translateOnServer(group.code, message.id, message.targetLang);
+      const latest = messagesRef.current.find((item) => item.id === message.id) ?? message;
+      const remote = result.ok ? result.message.translation : null;
+      const applied =
+        remote && remote.status === "ok" && remote.text
+          ? applyTranslation(latest, {
+              ok: true,
+              sourceLang: remote.sourceLang,
+              translation: remote.text,
+              sameLanguage: remote.sameLanguage,
+            })
+          : applyTranslation(latest, { ok: false });
+      updateMessage(groupId, message.id, { ...applied, delivery: "sent", seq: latest.seq });
+    } finally {
+      inflight.current.delete(key);
+    }
+  }
+
+  async function deliver(groupId: string, message: ChatMessage) {
+    const group = groupById(groupId);
+    if (!group) return;
+    const sent = await postMessage(group.code, message.id, message.text);
+    if (!sent.ok) {
+      updateMessage(groupId, message.id, { ...message, delivery: "send_failed" });
+      return;
+    }
+    const saved: ChatMessage = {
+      ...message,
+      delivery: "sent",
+      seq: sent.seq,
+      createdAt: Number.isNaN(Date.parse(sent.createdAt)) ? message.createdAt : Date.parse(sent.createdAt),
+      status: "pending",
+    };
+    updateMessage(groupId, message.id, saved);
+    const cursor = readCursor(groupId);
+    if (cursor == null || sent.seq > cursor) saveCursor(groupId, sent.seq);
+  }
+
+  function send() {
+    if (!activeId || !trLang || isBlank(draft) || composing.current) return;
+    const message: ChatMessage = {
+      id: crypto.randomUUID(),
+      mine: true,
+      text: draft.trim(),
+      sourceLang: "unknown",
+      translation: null,
+      targetLang: trLang,
+      status: "pending",
+      sameLanguage: false,
+      createdAt: Date.now(),
+      seq: null,
+      delivery: "sending",
+    };
+    addOwnId(activeId, message.id);
+    setByGroup((prev) => {
+      const list = [...(prev[activeId] ?? []), message];
+      saveMessages(activeId, list);
+      return { ...prev, [activeId]: list };
+    });
+    setDraft("");
+    void deliver(activeId, message);
+  }
+
+  function retry(message: ChatMessage) {
+    if (!activeId || !trLang) return;
+    if (message.delivery !== "sent") {
+      const pending: ChatMessage = { ...message, delivery: "sending" };
+      updateMessage(activeId, message.id, pending);
+      void deliver(activeId, pending);
+      return;
+    }
+    const pending: ChatMessage = {
+      ...message,
+      status: "pending",
+      translation: null,
+      sameLanguage: false,
+      targetLang: trLang,
+      delivery: "sent",
+    };
+    updateMessage(activeId, message.id, pending);
+    void runTranslate(activeId, pending);
+  }
+
+  function onDigit(index: 0 | 1, value: string) {
+    const digit = value.replace(/\D/g, "").slice(-1);
+    setDigits((prev) => {
+      const next: [string, string] = [prev[0], prev[1]];
+      next[index] = digit;
+      return next;
+    });
+    setCodeError("");
+    if (digit && index === 0) secondDigit.current?.focus();
+  }
+
+  function onPaste(event: ClipboardEvent<HTMLInputElement>) {
+    const text = event.clipboardData.getData("text").replace(/\D/g, "");
+    if (text.length < 2) return;
+    event.preventDefault();
+    setDigits([text[0], text[1]]);
+    setCodeError("");
+    secondDigit.current?.focus();
+  }
+
+  if (!ready) return <div className="app" />;
+
+  const copy = COPY[uiLang];
+  const sourceName = (lang: ChatMessage["sourceLang"]) =>
+    lang === "unknown" ? "" : OPTION_LABEL[lang];
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="brand">
+          <LogoMark />
+          <span>{copy.appName}</span>
+        </div>
+        <button type="button" className="lang-pill" onClick={() => setUiOpen(true)}>
+          {copy.uiLangPrefix}
+          {OPTION_LABEL[uiLang]}
+        </button>
+      </header>
+
+      <main data-testid={screen === "chat" ? "screen-chat" : screen === "code" ? "screen-code" : "screen-list"}>
+        {screen === "chat" && activeId ? (
+          <section className="chat">
+            <aside className="rail">
+              <button type="button" className="back-link" onClick={() => setScreen("list")}>
+                {copy.back}
+              </button>
+              <div className="rail-list">
+                {GROUPS.map((group) => {
+                  const current = group.id === activeId;
+                  return (
+                    <button
+                      key={group.id}
+                      type="button"
+                      className={current ? "rail-item is-current" : "rail-item"}
+                      onClick={() => {
+                        if (!current) openCode(group.id);
+                      }}
+                    >
+                      <span>{groupName(uiLang, group.id)}</span>
+                      {current ? null : <LockIcon />}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="rail-foot">{copy.localOnly}</p>
+            </aside>
+            <div className="thread">
+              <div className="thread-head">
+                <h1 className="presence">
+                  <button type="button" className="back-link mobile-back" onClick={() => setScreen("list")}>
+                    {copy.back}
+                  </button>
+                  {groupName(uiLang, activeId)} <span>← {copy.online}</span>
+                </h1>
+                <div className="tr-pill">
+                  <span>{copy.trLangLabel}</span>
+                  <strong>{trLang ? OPTION_LABEL[trLang] : "…"}</strong>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraftTr(trLang ?? "zh");
+                      setTrOpen(true);
+                    }}
+                  >
+                    {copy.change}
+                  </button>
+                </div>
+              </div>
+              <div className={messages.length === 0 ? "scroller is-empty" : "scroller"} ref={scroller}>
+                {messages.length === 0 ? (
+                  <div className="empty" data-testid="empty">
+                    <div className="empty-ghost" />
+                    <h2 className="empty-title">{copy.emptyTitle}</h2>
+                    <p className="empty-body">{copy.emptyBody}</p>
+                  </div>
+                ) : (
+                  messages.map((message, index) => {
+                    const showDay = index === 0 || dayKey(message.createdAt) !== dayKey(messages[index - 1].createdAt);
+                    return (
+                      <div key={message.id}>
+                        {showDay ? (
+                          <div className="day-label">{dayLabel(message.createdAt, uiLang, copy.today)}</div>
+                        ) : null}
+                        <article className={message.mine ? "msg mine" : "msg"} data-testid="bubble">
+                          <div className="msg-meta">
+                            <strong>{message.mine ? copy.me : copy.other}</strong>
+                            <time dateTime={new Date(message.createdAt).toISOString()}>
+                              {clock(message.createdAt, uiLang)}
+                            </time>
+                          </div>
+                          <div className="bubble">
+                            <div className="bubble-original" data-testid="original">
+                              <div className="bubble-label">
+                                {copy.original}
+                                {sourceName(message.sourceLang) ? ` ${sourceName(message.sourceLang)}` : ""}
+                              </div>
+                              <div className="bubble-text">{message.text}</div>
+                              {message.mine ? (
+                                <div className="delivery" data-testid="delivery">
+                                  {message.delivery === "sending"
+                                    ? copy.sending
+                                    : message.delivery === "send_failed"
+                                      ? copy.sendFailed
+                                      : copy.sent}
+                                </div>
+                              ) : null}
+                              {message.delivery === "send_failed" ? (
+                                <button type="button" className="retry" onClick={() => retry(message)}>
+                                  {copy.sendRetry}
+                                </button>
+                              ) : null}
+                            </div>
+                            {message.delivery === "sent" ? (
+                            <div
+                              className={
+                                message.status === "failed"
+                                  ? "bubble-tr is-fail"
+                                  : message.status === "pending"
+                                    ? "bubble-tr is-pending"
+                                    : "bubble-tr"
+                              }
+                              data-testid="translation"
+                            >
+                              {message.status === "failed" ? (
+                                <>
+                                  <div className="bubble-label">{copy.failTitle}</div>
+                                  <div className="bubble-text">{copy.failBody}</div>
+                                  <button type="button" className="retry" onClick={() => retry(message)}>
+                                    {copy.retry}
+                                  </button>
+                                </>
+                              ) : message.status === "pending" ? (
+                                <div className="bubble-text">{copy.pending}</div>
+                              ) : (
+                                <>
+                                  <div className="bubble-label">
+                                    {translatedLabel(uiLang, message.targetLang, message.sameLanguage)}
+                                  </div>
+                                  <div className="bubble-text">{message.translation}</div>
+                                </>
+                              )}
+                            </div>
+                            ) : null}
+                          </div>
+                        </article>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+              <form
+                className="composer"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  send();
+                }}
+              >
+                <div className="composer-row">
+                  <input
+                    className="draft"
+                    data-testid="draft"
+                    value={draft}
+                    placeholder={copy.placeholder}
+                    onChange={(event) => setDraft(event.target.value)}
+                    onCompositionStart={() => {
+                      composing.current = true;
+                    }}
+                    onCompositionEnd={() => {
+                      composing.current = false;
+                    }}
+                  />
+                  <button className="send" type="submit" disabled={isBlank(draft)}>
+                    {copy.send}
+                  </button>
+                </div>
+                <p className="composer-hint">{copy.typingOnly}</p>
+              </form>
+            </div>
+          </section>
+        ) : (
+          <div className={screen === "code" ? "stage" : "stage"}>
+            <div className={screen === "code" ? "home is-split" : "home"}>
+              <div className="group-column">
+                <h1 className="pick-title">{copy.pickTitle}</h1>
+                <p className="pick-lead">{copy.pickLead}</p>
+                <div className="group-list">
+                  {GROUPS.map((group, index) => {
+                    const selected = screen === "code" && codeFor === group.id;
+                    return (
+                      <button
+                        key={group.id}
+                        type="button"
+                        className={selected ? "group-row is-selected" : "group-row"}
+                        onClick={() => openCode(group.id)}
+                      >
+                        <span className="group-index">{index + 1}</span>
+                        <span>
+                          <span className="group-name">{groupName(uiLang, group.id)}</span>
+                          <span className="group-sub">{copy.preset}</span>
+                        </span>
+                        <span className="need-code">
+                          <LockIcon />
+                          {copy.needsCode}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="foot-note">{copy.historyFoot}</p>
+              </div>
+              {screen === "code" && codeFor ? (
+                <form
+                  className="code-card"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    submitCode();
+                  }}
+                >
+                  <button
+                    type="button"
+                    className="back-link"
+                    onClick={() => {
+                      setScreen("list");
+                      setCodeFor(null);
+                      setCodeError("");
+                    }}
+                  >
+                    {copy.back}
+                  </button>
+                  <h2 className="code-title">{enterHeading(uiLang, groupName(uiLang, codeFor))}</h2>
+                  <p className="code-lead">{copy.codeLead}</p>
+                  <label className="code-label">{copy.codeLabel}</label>
+                  <div className="code-boxes">
+                    <input
+                      className="code-box"
+                      data-testid="digit-0"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      aria-label={copy.digit0}
+                      value={digits[0]}
+                      onChange={(event) => onDigit(0, event.target.value)}
+                      onPaste={onPaste}
+                    />
+                    <input
+                      ref={secondDigit}
+                      className="code-box"
+                      data-testid="digit-1"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      aria-label={copy.digit1}
+                      value={digits[1]}
+                      onChange={(event) => onDigit(1, event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Backspace" && digits[1] === "") {
+                          setDigits([digits[0], ""]);
+                        }
+                      }}
+                      onPaste={onPaste}
+                    />
+                  </div>
+                  {codeError ? (
+                    <p className="code-error" role="alert">
+                      {codeError}
+                    </p>
+                  ) : null}
+                  <label className="check-row">
+                    <input
+                      type="checkbox"
+                      checked={remember}
+                      onChange={(event) => setRemember(event.target.checked)}
+                    />
+                    <span>{copy.remember}</span>
+                  </label>
+                  <button className="enter-btn" type="submit" data-testid="enter-group">
+                    {copy.enterGroup}
+                  </button>
+                  <p className="code-note">{copy.cookieNote}</p>
+                </form>
+              ) : null}
+            </div>
+          </div>
+        )}
+      </main>
+
+      {uiOpen ? (
+        <div className="overlay">
+          <div
+            className="modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="ui-lang-title"
+            ref={uiDialog}
+          >
+            <h2 id="ui-lang-title" className="tri-title" data-testid="ui-lang-title">
+              <span>网页界面语言</span>
+              <span className="tri-gap" aria-hidden="true">
+                |
+              </span>
+              <span>表示言語</span>
+              <span className="tri-gap" aria-hidden="true">
+                |
+              </span>
+              <span>Interface language</span>
+            </h2>
+            <div className="lang-row" data-testid="ui-lang-options">
+              {LANGS.map((lang) => (
+                <button
+                  key={lang}
+                  type="button"
+                  className={lang === uiLang ? "lang-option is-selected" : "lang-option"}
+                  aria-pressed={lang === uiLang}
+                  data-autofocus={lang === uiLang ? true : undefined}
+                  onClick={() => setUiLang(lang)}
+                >
+                  <span className="lang-main">{OPTION_LABEL[lang]}</span>
+                </button>
+              ))}
+            </div>
+            <p className="modal-hint">{copy.uiHint}</p>
+            <button type="button" className="confirm" data-testid="ui-confirm" onClick={confirmUi}>
+              {copy.confirm}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {trOpen ? (
+        <div className="overlay">
+          <div
+            className="modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="tr-lang-title"
+            ref={trDialog}
+          >
+            <p className="modal-kicker">{copy.trKicker}</p>
+            <h2 id="tr-lang-title" className="modal-heading" data-testid="tr-lang-title">
+              {copy.trTitle}
+            </h2>
+            <p className="modal-lead">{copy.trLead}</p>
+            <div className="lang-row" data-testid="tr-lang-options">
+              {LANGS.map((lang) => {
+                const subtitle = optionSubtitle(uiLang, lang);
+                return (
+                  <button
+                    key={lang}
+                    type="button"
+                    className={lang === draftTr ? "lang-option is-selected" : "lang-option"}
+                    aria-pressed={lang === draftTr}
+                    data-autofocus={lang === draftTr ? true : undefined}
+                    onClick={() => setDraftTr(lang)}
+                  >
+                    <span className="lang-main">{OPTION_LABEL[lang]}</span>
+                    {subtitle ? <span className="lang-sub">{subtitle}</span> : null}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="modal-hint">{copy.trHint}</p>
+            <button type="button" className="confirm" data-testid="tr-confirm" onClick={confirmTr}>
+              {copy.confirm}
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

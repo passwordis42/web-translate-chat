@@ -1,0 +1,194 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { COPY, GROUP_NAMES, OPTION_LABEL, translatedLabel } from "./i18n";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
+import {
+  GROUPS,
+  applyTranslation,
+  codeMatches,
+  isBlank,
+  mergeRelayMessages,
+  normalizeStored,
+  parseModelContent,
+  readCodeFromCookie,
+  shouldShowUiLanguageModal,
+  type ChatMessage,
+} from "./logic";
+import { QWEN_API_KEY } from "./qwen-key";
+
+const sample: ChatMessage = {
+  id: "m1",
+  mine: true,
+  text: "Hello",
+  sourceLang: "unknown",
+  translation: null,
+  targetLang: "zh",
+  status: "pending",
+  sameLanguage: false,
+  createdAt: 1,
+  seq: null,
+  delivery: "sent",
+};
+
+describe("groups and codes", () => {
+  it("keeps the provisional order 11 through 55", () => {
+    assert.deepEqual(
+      GROUPS.map((group) => group.code),
+      ["11", "22", "33", "44", "55"],
+    );
+  });
+
+  it("rejects a wrong code and a short code", () => {
+    assert.equal(codeMatches("g1", "11"), "ok");
+    assert.equal(codeMatches("g1", "22"), "wrong");
+    assert.equal(codeMatches("g2", "22"), "ok");
+    assert.equal(codeMatches("g1", "1"), "short");
+    assert.equal(codeMatches("g1", "ab"), "short");
+  });
+
+  it("does not use the code as a group name", () => {
+    for (const names of Object.values(GROUP_NAMES)) {
+      for (const name of names) {
+        assert.equal(GROUPS.some((group) => group.code === name), false);
+      }
+    }
+  });
+});
+
+describe("interface language", () => {
+  it("always asks again, and only offers three languages", () => {
+    assert.equal(shouldShowUiLanguageModal(), true);
+    assert.deepEqual(Object.keys(OPTION_LABEL), ["zh", "ja", "en"]);
+    assert.deepEqual(Object.keys(COPY), ["zh", "ja", "en"]);
+    const blob = JSON.stringify({ COPY, OPTION_LABEL, GROUP_NAMES });
+    for (const word of ["韩语", "한국어", "西班牙语", "Español", "越南语", "Tiếng Việt"]) {
+      assert.equal(blob.includes(word), false);
+    }
+  });
+
+  it("uses different interface copy in each language", () => {
+    assert.notEqual(COPY.zh.pickTitle, COPY.en.pickTitle);
+    assert.notEqual(COPY.zh.pickTitle, COPY.ja.pickTitle);
+    assert.equal(COPY.zh.confirm, "确定");
+    assert.equal(COPY.ja.confirm, "確定");
+    assert.equal(COPY.en.confirm, "OK");
+  });
+});
+
+describe("messages", () => {
+  it("does not send blank text", () => {
+    assert.equal(isBlank("   \n"), true);
+    assert.equal(isBlank("你好"), false);
+  });
+
+  it("keeps the original when translation fails", () => {
+    const failed = applyTranslation(sample, { ok: false });
+    assert.equal(failed.text, "Hello");
+    assert.equal(failed.status, "failed");
+    assert.equal(failed.translation, null);
+  });
+
+  it("puts a translation under the same original", () => {
+    const parsed = parseModelContent(
+      '{"sourceLang":"en","translation":"大家好"}',
+      "zh",
+      "Hello",
+    );
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    const next = applyTranslation(sample, parsed);
+    assert.equal(next.text, "Hello");
+    assert.equal(next.translation, "大家好");
+    assert.equal(next.sameLanguage, false);
+  });
+
+  it("keeps both lines when the languages match", () => {
+    const parsed = parseModelContent(
+      '{"sourceLang":"zh","translation":"你好"}',
+      "zh",
+      "你好",
+    );
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    assert.equal(parsed.sameLanguage, true);
+    assert.match(translatedLabel("zh", "zh", true), /与原文同语言/);
+  });
+
+  it("turns an interrupted pending message into a failure and keeps the text", () => {
+    const stored = normalizeStored([sample, { nope: true }]);
+    assert.equal(stored.length, 1);
+    assert.equal(stored[0]?.text, "Hello");
+    assert.equal(stored[0]?.status, "failed");
+  });
+});
+
+describe("cookie", () => {
+  it("reads only a known group code", () => {
+    assert.equal(readCodeFromCookie("wtc_group=22"), "22");
+    assert.equal(readCodeFromCookie("other=1; wtc_group=44"), "44");
+    assert.equal(readCodeFromCookie("wtc_group=99"), null);
+    assert.equal(readCodeFromCookie(""), null);
+  });
+});
+
+describe("relay merge", () => {
+  it("does not create a second bubble for the same id", () => {
+    const remote = {
+      id: "m1",
+      seq: 4,
+      text: "Hello",
+      createdAt: "2026-12-04T12:00:00.000Z",
+      translation: {
+        status: "ok" as const,
+        text: "大家好",
+        sourceLang: "en" as const,
+        sameLanguage: false,
+        targetLang: "zh" as const,
+      },
+    };
+    const once = mergeRelayMessages([sample], [remote], new Set(["m1"]));
+    const twice = mergeRelayMessages(once.messages, [remote], new Set(["m1"]));
+    assert.equal(twice.messages.length, 1);
+    assert.equal(twice.messages[0]?.translation, "大家好");
+    assert.equal(twice.messages[0]?.delivery, "sent");
+    assert.equal(twice.cursor, 4);
+  });
+
+  it("adds another device's message once", () => {
+    const remote = {
+      id: "other",
+      seq: 5,
+      text: "新消息",
+      createdAt: "2026-12-04T12:00:01.000Z",
+      translation: null,
+    };
+    const merged = mergeRelayMessages([], [remote, remote], new Set());
+    assert.equal(merged.messages.length, 1);
+    assert.equal(merged.messages[0]?.mine, false);
+    assert.equal(merged.messages[0]?.text, "新消息");
+  });
+});
+
+describe("public source", () => {
+  it("does not put a key or a direct Qwen call in the page source", () => {
+    assert.equal(QWEN_API_KEY, "");
+    const root = path.join(process.cwd(), "src");
+    const files: string[] = [];
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        const full = path.join(dir, name);
+        if (statSync(full).isDirectory()) walk(full);
+        else files.push(full);
+      }
+    };
+    walk(root);
+    const blob = files
+      .filter((file) => /\.(ts|tsx|css|svg|json|md)$/.test(file))
+      .map((file) => readFileSync(file, "utf8"))
+      .join("\n");
+    const qwenHost = ["dashscope", "aliyuncs.com"].join(".");
+    assert.equal(blob.includes(qwenHost), false);
+    assert.equal(blob.includes(["sk", "-"].join("")), false);
+  });
+});

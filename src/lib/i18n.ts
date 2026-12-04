@@ -1,0 +1,240 @@
+import type { Lang } from "./logic";
+
+export const OPTION_LABEL: Record<Lang, string> = {
+  zh: "中文",
+  ja: "日本語",
+  en: "English",
+};
+
+/** 选项第二行：用当前界面语言解释这个选项。和按钮主文案相同时不显示。 */
+const GLOSS: Record<Lang, Record<Lang, string>> = {
+  zh: { zh: "中文", ja: "日语", en: "英语" },
+  ja: { zh: "中国語", ja: "日本語", en: "英語" },
+  en: { zh: "Chinese", ja: "Japanese", en: "English" },
+};
+
+export function optionSubtitle(ui: Lang, option: Lang): string {
+  const gloss = GLOSS[ui][option];
+  return gloss === OPTION_LABEL[option] ? "" : gloss;
+}
+
+export const GROUP_NAMES: Record<Lang, readonly [string, string, string, string, string]> = {
+  zh: ["群组一", "群组二", "群组三", "群组四", "群组五"],
+  ja: ["グループ一", "グループ二", "グループ三", "グループ四", "グループ五"],
+  en: ["Group One", "Group Two", "Group Three", "Group Four", "Group Five"],
+};
+
+export type Copy = {
+  appName: string;
+  uiLangPrefix: string;
+  pickTitle: string;
+  pickLead: string;
+  preset: string;
+  needsCode: string;
+  historyFoot: string;
+  back: string;
+  enterTitle: string;
+  codeLead: string;
+  codeLabel: string;
+  remember: string;
+  enterGroup: string;
+  cookieNote: string;
+  codeWrong: string;
+  codeShort: string;
+  digit0: string;
+  digit1: string;
+  uiHint: string;
+  confirm: string;
+  trKicker: string;
+  trTitle: string;
+  trLead: string;
+  trHint: string;
+  online: string;
+  trLangLabel: string;
+  change: string;
+  today: string;
+  me: string;
+  original: string;
+  translated: string;
+  sameExtra: string;
+  failTitle: string;
+  failBody: string;
+  retry: string;
+  sending: string;
+  sent: string;
+  sendFailed: string;
+  sendRetry: string;
+  other: string;
+  pending: string;
+  placeholder: string;
+  send: string;
+  typingOnly: string;
+  localOnly: string;
+  emptyTitle: string;
+  emptyBody: string;
+};
+
+const zh: Copy = {
+  appName: "网页翻译聊天",
+  uiLangPrefix: "界面语言：",
+  pickTitle: "选一个群进去聊天",
+  pickLead: "每个群有一个群组码，知道码就能进。群已预先放好，不能自己新建。",
+  preset: "预置群，需群组码",
+  needsCode: "需群组码",
+  historyFoot: "聊天记录只存在这台设备的浏览器里，换手机可能看不到。",
+  back: "返回群组列表",
+  enterTitle: "进入",
+  codeLead: "输入这个群的两位数群组码。码由发起人告诉你，网页不会显示。",
+  codeLabel: "群组码（两位数字）",
+  remember: "在这台设备记住这个码，下次直接回到这个群",
+  enterGroup: "进入群组",
+  cookieNote: "不需要注册或登录。码只记在你自己的浏览器 cookie 里，不存在服务器上。",
+  codeWrong: "群组码不对，进不去。请再试一次。",
+  codeShort: "请输入两位数字。",
+  digit0: "群组码第一位",
+  digit1: "群组码第二位",
+  uiHint: "这里只改网页上的按钮和提示，不改聊天译文。进群后再选译文语言。",
+  confirm: "确定",
+  trKicker: "聊天译文语言",
+  trTitle: "把别人的消息译成哪种语言",
+  trLead: "原文仍显示在上面，进群后可随时在顶部改。",
+  trHint: "这里不改网页界面语言。",
+  online: "3 人在线（示意）",
+  trLangLabel: "译文语言",
+  change: "改",
+  today: "今天",
+  me: "我",
+  original: "原文",
+  translated: "译成",
+  sameExtra: "（与原文同语言，仍保留两栏）",
+  failTitle: "译文失败",
+  failBody: "这条没能译出来，原文保留在上方，不是已译好。",
+  retry: "重试",
+  sending: "发送中",
+  sent: "已发送",
+  sendFailed: "没发出去。原文还在，可再试。",
+  sendRetry: "重试发送",
+  other: "群里的人",
+  pending: "正在翻译…",
+  placeholder: "打字发消息，按回车发送",
+  send: "发送",
+  typingOnly: "只支持打字。空白内容不会发出。",
+  localOnly: "记录只留在本浏览器",
+  emptyTitle: "这个群还没有消息",
+  emptyBody: "发第一条吧。每条消息会显示原文，下面是你选的译文语言。记录只留在这台设备的浏览器里。",
+};
+
+const ja: Copy = {
+  appName: "ウェブ翻訳チャット",
+  uiLangPrefix: "表示言語：",
+  pickTitle: "入るグループを選ぶ",
+  pickLead: "グループごとにコードがあります。コードが分かれば入れます。グループは先に用意してあり、自分では作れません。",
+  preset: "用意されたグループ。コードが必要",
+  needsCode: "コードが必要",
+  historyFoot: "チャット記録はこのブラウザの中だけです。別のスマホでは見えないことがあります。",
+  back: "グループ一覧へ戻る",
+  enterTitle: "入る：",
+  codeLead: "このグループの二桁のコードを入力します。コードは案内した人から聞いてください。ページには出ません。",
+  codeLabel: "グループコード（数字二桁）",
+  remember: "この端末にコードを覚えさせ、次はすぐにこのグループへ戻る",
+  enterGroup: "グループに入る",
+  cookieNote: "登録やログインは要りません。コードは自分のブラウザの cookie にだけ残り、サーバーにはありません。",
+  codeWrong: "グループコードが違うので入れません。もう一度入力してください。",
+  codeShort: "数字を二桁入力してください。",
+  digit0: "コードの一桁目",
+  digit1: "コードの二桁目",
+  uiHint: "ここで変わるのはページ上のボタンと案内だけです。チャットの原文と訳文は変わりません。グループに入ってから訳文の言語を選びます。",
+  confirm: "確定",
+  trKicker: "チャットの訳文言語",
+  trTitle: "相手のメッセージをどの言語に訳しますか",
+  trLead: "原文は上に残ります。入ったあと、上の欄からいつでも変えられます。",
+  trHint: "ここではページの表示言語は変わりません。",
+  online: "3人オンライン（見本）",
+  trLangLabel: "訳文の言語",
+  change: "変更",
+  today: "今日",
+  me: "自分",
+  original: "原文",
+  translated: "訳文",
+  sameExtra: "（原文と同じ言語。二段とも残します）",
+  failTitle: "訳文に失敗",
+  failBody: "このメッセージは訳せませんでした。原文は上に残しています。訳せたわけではありません。",
+  retry: "再試行",
+  sending: "送信中",
+  sent: "送信済み",
+  sendFailed: "送信できませんでした。原文は残しています。",
+  sendRetry: "再送信",
+  other: "グループの人",
+  pending: "翻訳しています…",
+  placeholder: "メッセージを入力。Enter で送信",
+  send: "送信",
+  typingOnly: "文字だけ送れます。空白は送信されません。",
+  localOnly: "記録はこのブラウザだけ",
+  emptyTitle: "このグループにはまだメッセージがありません",
+  emptyBody: "最初の一言を送ってください。各メッセージは原文が上、選んだ訳文言語が下です。記録はこのブラウザだけに残ります。",
+};
+
+const en: Copy = {
+  appName: "Web Translate Chat",
+  uiLangPrefix: "Interface language: ",
+  pickTitle: "Choose a group to enter",
+  pickLead: "Each group has a code. If you know the code, you can enter. The groups are already set up. You cannot create one.",
+  preset: "Preset group, code required",
+  needsCode: "Code required",
+  historyFoot: "Chat history stays in this browser on this device. Another phone may not see it.",
+  back: "Back to groups",
+  enterTitle: "Enter",
+  codeLead: "Enter this group's two-digit code. Someone shares the code with you. This page does not show it.",
+  codeLabel: "Group code (two digits)",
+  remember: "Remember this code on this device and return straight to this group next time",
+  enterGroup: "Enter group",
+  cookieNote: "No sign-up or login. The code stays in a cookie in your own browser. It is not stored on a server.",
+  codeWrong: "That code is wrong, so you cannot enter. Try again.",
+  codeShort: "Enter two digits.",
+  digit0: "First digit",
+  digit1: "Second digit",
+  uiHint: "This only changes buttons and prompts on the page. It does not change chat wording. Choose the translation language after you enter a group.",
+  confirm: "OK",
+  trKicker: "Chat translation language",
+  trTitle: "Which language should messages be translated into?",
+  trLead: "The original stays on top. After you enter, you can change this from the top of the chat.",
+  trHint: "This does not change the interface language.",
+  online: "3 online (placeholder)",
+  trLangLabel: "Translation",
+  change: "Change",
+  today: "Today",
+  me: "Me",
+  original: "Original",
+  translated: "Into",
+  sameExtra: "(same language as the original; both lines stay)",
+  failTitle: "Translation failed",
+  failBody: "This line could not be translated. The original is kept above. It is not a finished translation.",
+  retry: "Retry",
+  sending: "Sending",
+  sent: "Sent",
+  sendFailed: "Not sent. The original is still here.",
+  sendRetry: "Retry send",
+  other: "Someone in the group",
+  pending: "Translating…",
+  placeholder: "Type a message, press Enter to send",
+  send: "Send",
+  typingOnly: "Typing only. Blank messages are not sent.",
+  localOnly: "History stays in this browser",
+  emptyTitle: "This group has no messages yet",
+  emptyBody: "Send the first one. Each message shows the original on top and your chosen translation language below. History stays in this browser.",
+};
+
+export const COPY: Record<Lang, Copy> = { zh, ja, en };
+
+export function targetName(ui: Lang, target: Lang): string {
+  return GLOSS[ui][target];
+}
+
+export function translatedLabel(ui: Lang, target: Lang, sameLanguage: boolean): string {
+  const name = targetName(ui, target);
+  const copy = COPY[ui];
+  if (ui === "ja") {
+    return sameLanguage ? `${name}に訳${copy.sameExtra}` : `${name}に訳`;
+  }
+  return sameLanguage ? `${copy.translated}${name}${copy.sameExtra}` : `${copy.translated}${name}`;
+}

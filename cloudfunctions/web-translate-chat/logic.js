@@ -1,0 +1,84 @@
+/** 五个群的码。可以出现在公开页面里。对应关系仍是暂定顺序，不是医生指定的。 */
+const GROUP_CODES = new Set(["11", "22", "33", "44", "55"]);
+const LANGS = new Set(["zh", "ja", "en"]);
+const RETENTION_MS = 24 * 60 * 60 * 1000;
+
+function validateGroupCode(code) {
+  return typeof code === "string" && GROUP_CODES.has(code);
+}
+
+function validateLang(lang) {
+  return typeof lang === "string" && LANGS.has(lang);
+}
+
+function normalizeId(id) {
+  if (typeof id !== "string") return null;
+  const trimmed = id.trim();
+  if (!/^[A-Za-z0-9_-]{8,80}$/.test(trimmed)) return null;
+  return trimmed;
+}
+
+function normalizeText(text) {
+  if (typeof text !== "string") return null;
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length > 4000) return null;
+  return trimmed;
+}
+
+/**
+ * 同一个消息 ID 再送一次：正文和群码都相同则当成同一次发送。
+ * 正文或群码不同则拒绝，避免一条 ID 被改成另一条消息。
+ */
+function decideSend(existing, incoming) {
+  if (!existing) return "insert";
+  if (existing.group_code === incoming.groupCode && existing.body === incoming.text) return "duplicate";
+  return "conflict";
+}
+
+function retentionCutoff(nowMs) {
+  return new Date(nowMs - RETENTION_MS).toISOString();
+}
+
+function parseModelContent(raw, target, original) {
+  const trimmed = String(raw || "")
+    .trim()
+    .replace(/^```(?:json)?/i, "")
+    .replace(/```$/i, "")
+    .trim();
+  const start = trimmed.indexOf("{");
+  const end = trimmed.lastIndexOf("}");
+  if (start < 0 || end <= start) return { ok: false };
+  let data;
+  try {
+    data = JSON.parse(trimmed.slice(start, end + 1));
+  } catch {
+    return { ok: false };
+  }
+  if (!data || typeof data.translation !== "string" || data.translation.trim() === "") return { ok: false };
+  const sourceLang = LANGS.has(data.sourceLang) ? data.sourceLang : "unknown";
+  const translation = data.translation;
+  const sameLanguage = sourceLang === target || translation.trim() === original.trim();
+  return { ok: true, sourceLang, translation, sameLanguage };
+}
+
+function routePath(pathname) {
+  const path = pathname.split("?")[0];
+  const marker = "/web-translate-chat";
+  const index = path.indexOf(marker);
+  const rest = index >= 0 ? path.slice(index + marker.length) : path;
+  if (rest === "" || rest === "/") return "/";
+  return rest.startsWith("/") ? rest.replace(/\/+$/, "") || "/" : `/${rest.replace(/\/+$/, "")}`;
+}
+
+module.exports = {
+  GROUP_CODES,
+  LANGS,
+  validateGroupCode,
+  validateLang,
+  normalizeId,
+  normalizeText,
+  decideSend,
+  retentionCutoff,
+  parseModelContent,
+  routePath,
+};

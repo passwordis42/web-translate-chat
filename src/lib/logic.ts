@@ -1,0 +1,258 @@
+/**
+ * 群组码与群名的对应是原型里的暂定顺序，不是医生指定的：
+ * 群组一 11，群组二 22，群组三 33，群组四 44，群组五 55。
+ */
+export const GROUPS = [
+  { id: "g1", code: "11" },
+  { id: "g2", code: "22" },
+  { id: "g3", code: "33" },
+  { id: "g4", code: "44" },
+  { id: "g5", code: "55" },
+] as const;
+
+export type GroupId = (typeof GROUPS)[number]["id"];
+
+export const LANGS = ["zh", "ja", "en"] as const;
+export type Lang = (typeof LANGS)[number];
+export type SourceLang = Lang | "unknown";
+
+export type Delivery = "sending" | "sent" | "send_failed";
+
+export type ChatMessage = {
+  id: string;
+  mine: boolean;
+  text: string;
+  sourceLang: SourceLang;
+  translation: string | null;
+  targetLang: Lang;
+  status: "pending" | "ok" | "failed";
+  sameLanguage: boolean;
+  createdAt: number;
+  /** 云端序号。还没确认写入时为空。 */
+  seq: number | null;
+  /** 已发送只在数据库确认写入之后。 */
+  delivery: Delivery;
+};
+
+export type RemoteTranslation = {
+  status: "ok" | "failed";
+  text: string | null;
+  sourceLang: SourceLang;
+  sameLanguage: boolean;
+  targetLang: Lang;
+};
+
+export type RemoteMessage = {
+  id: string;
+  seq: number;
+  text: string;
+  createdAt: string;
+  translation: RemoteTranslation | null;
+};
+
+export function groupById(id: string) {
+  return GROUPS.find((group) => group.id === id) ?? null;
+}
+
+export function groupByCode(code: string) {
+  return GROUPS.find((group) => group.code === code) ?? null;
+}
+
+export function codeMatches(groupId: string, digits: string): "short" | "wrong" | "ok" {
+  const group = groupById(groupId);
+  if (!group) return "wrong";
+  if (!/^\d{2}$/.test(digits)) return "short";
+  if (digits !== group.code) return "wrong";
+  return "ok";
+}
+
+/** 每次打开页面都要出现界面语言弹窗，包括已记住群组码、已选过界面语言。 */
+export function shouldShowUiLanguageModal(): boolean {
+  return true;
+}
+
+export function isBlank(text: string): boolean {
+  return text.trim().length === 0;
+}
+
+export function isLang(value: unknown): value is Lang {
+  return value === "zh" || value === "ja" || value === "en";
+}
+
+export const GROUP_COOKIE = "wtc_group";
+
+export function readCodeFromCookie(cookie: string): string | null {
+  const parts = cookie.split(";").map((part) => part.trim());
+  for (const part of parts) {
+    const prefix = `${GROUP_COOKIE}=`;
+    if (!part.startsWith(prefix)) continue;
+    try {
+      const value = decodeURIComponent(part.slice(prefix.length));
+      return groupByCode(value) ? value : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export type ModelParse =
+  | {
+      ok: true;
+      sourceLang: SourceLang;
+      translation: string;
+      sameLanguage: boolean;
+    }
+  | { ok: false };
+
+export function parseModelContent(raw: string, target: Lang, original: string): ModelParse {
+  const trimmed = raw.trim().replace(/^```(?:json)?/i, "").replace(/```$/i, "").trim();
+  const start = trimmed.indexOf("{");
+  const end = trimmed.lastIndexOf("}");
+  if (start < 0 || end <= start) return { ok: false };
+  let data: unknown;
+  try {
+    data = JSON.parse(trimmed.slice(start, end + 1));
+  } catch {
+    return { ok: false };
+  }
+  if (!data || typeof data !== "object") return { ok: false };
+  const record = data as { sourceLang?: unknown; translation?: unknown };
+  if (typeof record.translation !== "string" || record.translation.trim() === "") {
+    return { ok: false };
+  }
+  const sourceLang: SourceLang = isLang(record.sourceLang) ? record.sourceLang : "unknown";
+  const translation = record.translation;
+  const sameLanguage = sourceLang === target || translation.trim() === original.trim();
+  return { ok: true, sourceLang, translation, sameLanguage };
+}
+
+export function applyTranslation(message: ChatMessage, result: ModelParse): ChatMessage {
+  if (!result.ok) {
+    return {
+      ...message,
+      status: "failed",
+      translation: null,
+      sameLanguage: false,
+      text: message.text,
+    };
+  }
+  return {
+    ...message,
+    status: "ok",
+    sourceLang: result.sourceLang,
+    translation: result.translation,
+    sameLanguage: result.sameLanguage,
+    text: message.text,
+  };
+}
+
+function isMessage(value: unknown): value is ChatMessage {
+  if (!value || typeof value !== "object") return false;
+  const item = value as Partial<ChatMessage>;
+  return (
+    typeof item.id === "string" &&
+    typeof item.mine === "boolean" &&
+    typeof item.text === "string" &&
+    (item.sourceLang === "unknown" || isLang(item.sourceLang)) &&
+    (item.translation === null || typeof item.translation === "string") &&
+    isLang(item.targetLang) &&
+    (item.status === "pending" || item.status === "ok" || item.status === "failed") &&
+    typeof item.sameLanguage === "boolean" &&
+    typeof item.createdAt === "number"
+  );
+}
+
+function finishStored(message: ChatMessage): ChatMessage {
+  const delivery: Delivery =
+    message.delivery === "sending" || message.delivery === "send_failed" || message.delivery === "sent"
+      ? message.delivery
+      : "sent";
+  const seq = typeof message.seq === "number" ? message.seq : null;
+  const next: ChatMessage = { ...message, delivery, seq };
+  if (next.delivery === "sending") {
+    return { ...next, delivery: "send_failed" };
+  }
+  if (next.delivery === "sent" && next.status === "pending") {
+    return { ...next, status: "failed", translation: null, sameLanguage: false };
+  }
+  return next;
+}
+
+/** 刷新中断的发送或翻译没有结果。原文留下，方便用同一个 ID 重试。 */
+export function normalizeStored(data: unknown): ChatMessage[] {
+  if (!Array.isArray(data)) return [];
+  return data.filter(isMessage).map((message) => finishStored(message));
+}
+
+function applyRemoteTranslation(message: ChatMessage, remote: RemoteMessage): ChatMessage {
+  if (!remote.translation) {
+    if (message.status === "pending") return message;
+    return message;
+  }
+  if (remote.translation.status === "ok" && remote.translation.text) {
+    return {
+      ...message,
+      status: "ok",
+      translation: remote.translation.text,
+      sourceLang: remote.translation.sourceLang,
+      sameLanguage: remote.translation.sameLanguage,
+      targetLang: remote.translation.targetLang,
+    };
+  }
+  return {
+    ...message,
+    status: "failed",
+    translation: null,
+    sameLanguage: false,
+    targetLang: remote.translation.targetLang,
+  };
+}
+
+export function mergeRelayMessages(
+  local: ChatMessage[],
+  remote: RemoteMessage[],
+  ownIds: ReadonlySet<string>,
+): { messages: ChatMessage[]; cursor: number | null } {
+  const byId = new Map(local.map((message) => [message.id, message]));
+  for (const item of remote) {
+    const createdAt = Date.parse(item.createdAt);
+    const current = byId.get(item.id);
+    if (!current) {
+      const created: ChatMessage = {
+        id: item.id,
+        mine: ownIds.has(item.id),
+        text: item.text,
+        sourceLang: item.translation?.sourceLang ?? "unknown",
+        translation: null,
+        targetLang: item.translation?.targetLang ?? "zh",
+        status: "pending",
+        sameLanguage: false,
+        createdAt: Number.isNaN(createdAt) ? Date.now() : createdAt,
+        seq: item.seq,
+        delivery: "sent",
+      };
+      byId.set(item.id, applyRemoteTranslation(created, item));
+      continue;
+    }
+    const updated: ChatMessage = {
+      ...current,
+      text: item.text,
+      seq: item.seq,
+      delivery: "sent",
+      createdAt: Number.isNaN(createdAt) ? current.createdAt : createdAt,
+    };
+    byId.set(item.id, applyRemoteTranslation(updated, item));
+  }
+  const messages = [...byId.values()].sort((a, b) => {
+    if (a.seq != null && b.seq != null && a.seq !== b.seq) return a.seq - b.seq;
+    if (a.seq != null && b.seq == null) return -1;
+    if (a.seq == null && b.seq != null) return 1;
+    return a.createdAt - b.createdAt;
+  });
+  const cursor = messages.reduce<number | null>((max, message) => {
+    if (message.seq == null) return max;
+    return max == null ? message.seq : Math.max(max, message.seq);
+  }, null);
+  return { messages, cursor };
+}
