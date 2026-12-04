@@ -2,6 +2,8 @@
 
 五个预置群的网页聊天。每条消息原文在上、译文在下。界面语言和聊天译文语言分开选，都只有中文、日本語、English。
 
+网页名字跟着界面语言走：中文「kai和chiyu 的专属翻译器」，日文「kaiとchiyuの専属翻訳器」，英文「kai and chiyu's Exclusive Translator」，顶栏和浏览器标题一起变。
+
 这是单独的网页，不并入一翻浏览器扩展，也不并入一翻 Windows 桌面版。不能建群，没有语音。同群消息走 CloudBase 云函数 `web-translate-chat-http` 轮询。公开测试页在 `gh-pages` 分支：<https://passwordis42.github.io/web-translate-chat/>。
 
 ## 本地打开

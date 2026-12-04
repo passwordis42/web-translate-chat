@@ -1,4 +1,4 @@
-import { APP_NAME, type Lang } from "./logic";
+import { APP_NAMES, type Lang } from "./logic";
 
 export const OPTION_LABEL: Record<Lang, string> = {
   zh: "中文",
@@ -94,7 +94,7 @@ export type Copy = {
 };
 
 const zh: Copy = {
-  appName: APP_NAME,
+  appName: APP_NAMES.zh,
   uiLangPrefix: "界面语言：",
   pickTitle: "选一个群进去聊天",
   pickLead: "每个群有一个群组码，知道码就能进。群已预先放好，不能自己新建。",
@@ -163,7 +163,7 @@ const zh: Copy = {
 };
 
 const ja: Copy = {
-  appName: APP_NAME,
+  appName: APP_NAMES.ja,
   uiLangPrefix: "表示言語：",
   pickTitle: "入るグループを選ぶ",
   pickLead: "グループごとにコードがあります。コードが分かれば入れます。グループは先に用意してあり、自分では作れません。",
@@ -232,7 +232,7 @@ const ja: Copy = {
 };
 
 const en: Copy = {
-  appName: APP_NAME,
+  appName: APP_NAMES.en,
   uiLangPrefix: "Interface language: ",
   pickTitle: "Choose a group to enter",
   pickLead: "Each group has a code. If you know the code, you can enter. The groups are already set up. You cannot create one.",

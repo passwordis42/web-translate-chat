@@ -462,6 +462,41 @@ main,
   font-weight: 400;
 }
 
+.code-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0 -6px;
+  font-family: var(--hand);
+  font-size: 17px;
+  color: var(--ink-2);
+}
+
+.code-group-index {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  font-size: 16px;
+  color: var(--edge);
+  background: var(--sun);
+  border: 1.6px solid var(--edge);
+  border-radius: 52% 48% 50% 46%;
+}
+
+.code-group-index[data-group="g2"] {
+  background: #a9cbb0;
+}
+.code-group-index[data-group="g3"] {
+  background: var(--blush);
+}
+.code-group-index[data-group="g4"] {
+  background: #b5cde4;
+}
+.code-group-index[data-group="g5"] {
+  background: #dcc3e2;
+}
+
 .code-label {
   display: block;
   margin-top: 18px;
@@ -1325,6 +1360,17 @@ main,
   }
 }
 
+/* 英文网页名最长：平板宽度下把界面语言按钮的前缀收起（按钮仍有完整的无障碍名称），名字也略缩小，保持一行。 */
+@media (min-width: 521px) and (max-width: 760px) {
+  html:lang(en) .lang-pill-prefix {
+    display: none;
+  }
+
+  html:lang(en) .brand-name {
+    font-size: 0.9em;
+  }
+}
+
 /* ---------- 窄屏 ---------- */
 
 @media (max-width: 899px) {
@@ -1513,6 +1559,11 @@ main,
   .brand-mark {
     width: 30px;
     height: 27px;
+  }
+
+  /* 英文网页名比中日文长一截，手机上单独缩小，保持一行。 */
+  html:lang(en) .brand-name {
+    font-size: 0.86em;
   }
 
   .lang-pill {

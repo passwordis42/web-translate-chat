@@ -62,6 +62,13 @@ export type RemoteMessage = {
 
 export const APP_NAME = "kai和chiyu 的专属翻译器";
 
+/** 网页名字跟着界面语言走。中文名也是页面还没切换语言前的默认标题。 */
+export const APP_NAMES = {
+  zh: APP_NAME,
+  ja: "kaiとchiyuの専属翻訳器",
+  en: "kai and chiyu's Exclusive Translator",
+} as const;
+
 export function shouldRequestTranslation(
   message: Pick<ChatMessage, "mine" | "delivery" | "status" | "kind">,
 ): boolean {

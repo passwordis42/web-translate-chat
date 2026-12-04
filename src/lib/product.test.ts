@@ -286,11 +286,18 @@ describe("names and viewer language", () => {
     assert.equal(speakerName({ mine: false, authorName: null }, "我", "群里的人"), "群里的人");
   });
 
-  it("uses the same page name in every interface language", () => {
+  it("names the page in the interface language", () => {
     assert.equal(APP_NAME, "kai和chiyu 的专属翻译器");
-    assert.equal(COPY.zh.appName, APP_NAME);
-    assert.equal(COPY.ja.appName, APP_NAME);
-    assert.equal(COPY.en.appName, APP_NAME);
+    assert.equal(COPY.zh.appName, "kai和chiyu 的专属翻译器");
+    assert.equal(COPY.ja.appName, "kaiとchiyuの専属翻訳器");
+    assert.equal(COPY.en.appName, "kai and chiyu's Exclusive Translator");
+  });
+
+  it("has no stray long-vowel mark before a particle in Japanese copy", () => {
+    const ja = Object.values(COPY.ja).filter((value): value is string => typeof value === "string");
+    for (const text of [...ja, ...GROUP_NAMES.ja]) {
+      assert.doesNotMatch(text, /[ー一](?:に|へ|を)入る|グループー/, text);
+    }
   });
 });
 
