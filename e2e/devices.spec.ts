@@ -258,3 +258,66 @@ test("people in the member list hide the empty hint even without a join note on 
   await first.close();
   await second.close();
 });
+
+test("Japanese and English phone chats keep the header on one row and show the whole placeholder", async ({ browser }) => {
+  test.setTimeout(90_000);
+  const cases = [
+    { lang: "日本語", placeholder: "メッセージを入力。Enter で送信" },
+    { lang: "English", placeholder: "Type a message, press Enter to send" },
+  ];
+  for (const width of [390, 360]) {
+    for (const { lang, placeholder } of cases) {
+      for (const group of [2, 4]) {
+        const relay = createRelay();
+        const context = await browser.newContext({ viewport: { width, height: 800 } });
+        const page = await context.newPage();
+        await page.route(RELAY_GLOB, (route) => relay.handle(route));
+        await page.goto(home);
+        await page.getByTestId("ui-lang-options").getByRole("button", { name: lang }).click();
+        await page.getByTestId("ui-confirm").click();
+        await page.locator(".group-row").nth(group).click();
+        await page.getByTestId("digit-0").fill(String(group + 1));
+        await page.getByTestId("digit-1").fill(String(group + 1));
+        await page.getByTestId("enter-group").click();
+        await page.getByTestId("tr-confirm").click();
+        await page.getByTestId("name-input").fill("kai");
+        await page.getByTestId("name-confirm").click();
+        await page.getByTestId("draft").waitFor();
+        await page.evaluate(() => document.fonts.ready);
+        const result = (await page.evaluate(`(() => {
+          const box = (s) => document.querySelector(s).getBoundingClientRect();
+          const head = document.querySelector(".thread-head");
+          const back = document.querySelector(".mobile-back");
+          const name = document.querySelector(".presence-name");
+          const pill = box(".tr-pill"), nameBox = name.getBoundingClientRect();
+          const draft = document.querySelector(".draft");
+          const ph = getComputedStyle(draft, "::placeholder");
+          const ctx = document.createElement("canvas").getContext("2d");
+          ctx.font = ph.fontSize + " " + ph.fontFamily;
+          const inner = draft.clientWidth - parseFloat(getComputedStyle(draft).paddingLeft) - parseFloat(getComputedStyle(draft).paddingRight);
+          return {
+            sameRow: pill.top < nameBox.bottom && nameBox.top < pill.bottom,
+            gap: pill.left - nameBox.right,
+            headFits: head.scrollWidth <= head.clientWidth,
+            nameWhole: name.scrollWidth <= name.clientWidth + 1,
+            backLines: Math.round(back.getBoundingClientRect().height / parseFloat(getComputedStyle(back).lineHeight)),
+            placeholder: draft.placeholder,
+            fits: ctx.measureText(draft.placeholder).width <= inner + 0.5,
+          };
+        })()`)) as { sameRow: boolean; gap: number; headFits: boolean; nameWhole: boolean; backLines: number; placeholder: string; fits: boolean };
+        const label = `${width} ${lang} group ${group + 1}`;
+        expect(result.sameRow, label).toBe(true);
+        expect(result.gap, label).toBeGreaterThanOrEqual(0);
+        expect(result.headFits, label).toBe(true);
+        expect(result.nameWhole, label).toBe(true);
+        expect(result.backLines, label).toBeLessThanOrEqual(2);
+        expect(result.placeholder, label).toBe(placeholder);
+        expect(result.fits, label).toBe(true);
+        const send = (await page.locator(".send").boundingBox())!;
+        expect(send.width, label).toBeGreaterThanOrEqual(44);
+        expect(send.height, label).toBeGreaterThanOrEqual(40);
+        await context.close();
+      }
+    }
+  }
+});
