@@ -20,16 +20,9 @@ let app;
 
 function database() {
   if (!app) {
+    const env = process.env.TCB_ENV || ENV_ID;
     const accessKey = process.env.CLOUDBASE_APIKEY;
-    if (!accessKey) {
-      const error = new Error("database_unconfigured");
-      error.code = "database_unconfigured";
-      throw error;
-    }
-    app = cloudbase.init({
-      env: process.env.TCB_ENV || ENV_ID,
-      accessKey,
-    });
+    app = accessKey ? cloudbase.init({ env, accessKey }) : cloudbase.init({ env });
   }
   return app.rdb();
 }

@@ -214,7 +214,7 @@ export default function TranslateChat() {
         saveMessages(currentGroup.id, merged.messages);
         if (merged.cursor != null) {
           const known = readCursor(currentGroup.id);
-          saveCursor(currentGroup.id, known == null ? merged.cursor : Math.max(known, merged.cursor));
+          if (known != null && merged.cursor > known) saveCursor(currentGroup.id, merged.cursor);
         }
         return { ...prev, [currentGroup.id]: merged.messages };
       });
@@ -347,8 +347,6 @@ export default function TranslateChat() {
       status: "pending",
     };
     updateMessage(groupId, message.id, saved);
-    const cursor = readCursor(groupId);
-    if (cursor == null || sent.seq > cursor) saveCursor(groupId, sent.seq);
   }
 
   function send() {

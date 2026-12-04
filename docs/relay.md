@@ -24,7 +24,7 @@
 环境变量只在云函数配置里填写，不要写进仓库：
 
 - `QWEN_API_KEY`：百炼密钥。模型固定 `qwen3.8-flash`。
-- `CLOUDBASE_APIKEY`：云函数访问 PostgreSQL 用的服务端 API Key。
+- `CLOUDBASE_APIKEY`：可选。没有它时，云函数用运行时注入的凭证连接 PostgreSQL。
 
 ## 数据库
 

@@ -250,9 +250,8 @@ export function mergeRelayMessages(
     if (a.seq == null && b.seq != null) return 1;
     return a.createdAt - b.createdAt;
   });
-  const cursor = messages.reduce<number | null>((max, message) => {
-    if (message.seq == null) return max;
-    return max == null ? message.seq : Math.max(max, message.seq);
-  }, null);
+  // 只看这一页远程消息。本地自己发出去的更大 seq 不能把接收位置往前推。
+  const cursor =
+    remote.length === 0 ? null : remote.reduce((max, item) => Math.max(max, item.seq), remote[0].seq);
   return { messages, cursor };
 }

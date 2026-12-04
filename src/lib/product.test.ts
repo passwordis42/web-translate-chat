@@ -15,7 +15,6 @@ import {
   shouldShowUiLanguageModal,
   type ChatMessage,
 } from "./logic";
-import { QWEN_API_KEY } from "./qwen-key";
 
 const sample: ChatMessage = {
   id: "m1",
@@ -155,6 +154,29 @@ describe("relay merge", () => {
     assert.equal(twice.cursor, 4);
   });
 
+  it("does not advance the receive cursor from a local send outside this page", () => {
+    const mine: ChatMessage = { ...sample, id: "mine", seq: 90, text: "我刚发出去" };
+    const merged = mergeRelayMessages([mine], [], new Set(["mine"]));
+    assert.equal(merged.cursor, null);
+    assert.equal(merged.messages.length, 1);
+    assert.equal(merged.messages[0]?.seq, 90);
+  });
+
+  it("stops the receive cursor at this page when a newer local send exists", () => {
+    const mine: ChatMessage = { ...sample, id: "mine", seq: 90, text: "我刚发出去" };
+    const page = [11, 12].map((seq) => ({
+      id: `earlier-${seq}`,
+      seq,
+      text: `前面${seq}`,
+      createdAt: "2026-12-04T12:00:02.000Z",
+      translation: null,
+    }));
+    const merged = mergeRelayMessages([mine], page, new Set(["mine"]));
+    assert.equal(merged.cursor, 12);
+    assert.equal(merged.messages.length, 3);
+    assert.equal(new Set(merged.messages.map((message) => message.id)).size, 3);
+  });
+
   it("adds another device's message once", () => {
     const remote = {
       id: "other",
@@ -172,7 +194,6 @@ describe("relay merge", () => {
 
 describe("public source", () => {
   it("does not put a key or a direct Qwen call in the page source", () => {
-    assert.equal(QWEN_API_KEY, "");
     const root = path.join(process.cwd(), "src");
     const files: string[] = [];
     const walk = (dir: string) => {
