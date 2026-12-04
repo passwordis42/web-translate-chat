@@ -54,9 +54,11 @@ test("leaving drops you from everyone's member bar, keeps messages, and forgets 
 
   await expect(a.page.getByTestId("leave-rail")).toHaveText("退出");
   await a.page.getByTestId("leave-rail").click();
-  await expect(a.page.getByTestId("screen-code")).toBeVisible();
-  await expect(a.page.getByRole("heading", { name: "进入群组一" })).toBeVisible();
-  await expect(a.page.getByTestId("digit-0")).toHaveValue("");
+  await expect(a.page.getByTestId("screen-list")).toBeVisible();
+  await expect(a.page.getByRole("heading", { name: "选一个群进去聊天" })).toBeVisible();
+  await expect(a.page.locator(".group-row")).toHaveCount(5);
+  await expect(a.page.getByTestId("screen-code")).toHaveCount(0);
+  await expect(a.page.getByTestId("digit-0")).toHaveCount(0);
 
   await expect(b.page.getByTestId("member")).toHaveCount(1);
   await expect(b.page.getByTestId("member")).toContainText("chiyu");
@@ -94,7 +96,8 @@ test("leaving still works when the cloud function has no /leave yet", async ({ b
   const { context, page } = await openPage(browser, relay, { width: 360, height: 780 });
   await enterGroupOne(page, "kai");
   await page.getByTestId("leave").click();
-  await expect(page.getByTestId("screen-code")).toBeVisible();
+  await expect(page.getByTestId("screen-list")).toBeVisible();
+  await expect(page.locator(".group-row")).toHaveCount(5);
   expect(relay.leaveCalls).toHaveLength(1);
   const state = await localState(page);
   expect(state.name).toBeNull();
@@ -134,4 +137,32 @@ test("the leave button reads 退出, 退出する and Leave and keeps the phone 
     }
     await context.close();
   }
+});
+
+test("after leaving in Japanese, entering group one says グループに入る without a stray ー", async ({ browser }) => {
+  const relay = createRelay();
+  const context = await browser.newContext({ viewport: { width: 360, height: 780 } });
+  const page = await context.newPage();
+  await page.route(RELAY_GLOB, (route) => relay.handle(route));
+  await page.goto(home);
+  await page.getByTestId("ui-lang-options").getByRole("button", { name: "日本語" }).click();
+  await page.getByTestId("ui-confirm").click();
+  await page.locator(".group-row").first().click();
+  await page.getByTestId("digit-0").fill("1");
+  await page.getByTestId("digit-1").fill("1");
+  await page.getByTestId("enter-group").click();
+  await page.getByTestId("tr-confirm").click();
+  await page.getByTestId("name-input").fill("kai");
+  await page.getByTestId("name-confirm").click();
+  await expect(page.getByTestId("leave")).toHaveText("退出する");
+  await page.getByTestId("leave").click();
+  await expect(page.getByRole("heading", { name: "入るグループを選ぶ" })).toBeVisible();
+  for (let index = 0; index < 5; index += 1) {
+    await page.locator(".group-row").nth(index).click();
+    await expect(page.locator(".code-title")).toHaveText("グループに入る");
+    await expect(page.getByTestId("code-group")).toContainText(String(index + 1));
+    await page.locator(".code-card .back-link").click();
+  }
+  expect(await page.locator("body").innerText()).not.toMatch(/グループー/);
+  await context.close();
 });

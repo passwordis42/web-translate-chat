@@ -73,9 +73,13 @@ const HTML_LANG: Record<Lang, string> = {
   en: "en",
 };
 
+/**
+ * 日文群名里的「一」在手写字体里和长音「ー」长得一样，「グループ一に入る」会被读成「グループーに入る」。
+ * 所以日文标题不带群名，群名和编号单独显示在标题上方。
+ */
 function enterHeading(lang: Lang, name: string) {
   if (lang === "en") return `Enter ${name}`;
-  if (lang === "ja") return `${name}に入る`;
+  if (lang === "ja") return "グループに入る";
   return `进入${name}`;
 }
 
@@ -468,7 +472,7 @@ export default function TranslateChat() {
   }
 
   /**
-   * 退出：回到这个群的输码页，从成员表删掉自己，并忘掉记住的群码和名字，下次要重新输。
+   * 退出：回到五个群的选群页，从成员表删掉自己，并忘掉记住的群码和名字，下次要重新输。
    * 本地聊天记录和接收位置都留着；成员 ID 是这台浏览器在所有群共用的，不跟群走，也留着。
    */
   function leaveChat() {
@@ -491,7 +495,10 @@ export default function TranslateChat() {
     setNameOpen(false);
     setTrOpen(false);
     if (group) void leaveGroup(group.code, readMemberId());
-    openCode(id);
+    setCodeFor(null);
+    setDigits(["", "", ""]);
+    setCodeError("");
+    setScreen("list");
   }
 
   function openCode(id: string) {
@@ -937,6 +944,14 @@ export default function TranslateChat() {
                   >
                     {copy.back}
                   </button>
+                  {uiLang === "ja" ? (
+                    <p className="code-group" data-testid="code-group">
+                      <span className="code-group-index" data-group={codeFor}>
+                        {GROUPS.findIndex((group) => group.id === codeFor) + 1}
+                      </span>
+                      {groupName(uiLang, codeFor)}
+                    </p>
+                  ) : null}
                   <h2 className="code-title">{enterHeading(uiLang, groupName(uiLang, codeFor))}</h2>
                   <p className="code-lead">{copy.codeLead}</p>
                   <label className="code-label">{copy.codeLabel}</label>
