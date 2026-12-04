@@ -552,7 +552,7 @@ export default function TranslateChat() {
     lang === "unknown" ? "" : OPTION_LABEL[lang];
 
   return (
-    <div className="app">
+    <div className="app" data-screen={screen}>
       <Scenery />
       <header className="topbar">
         <div className="brand">

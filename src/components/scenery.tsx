@@ -5,7 +5,7 @@
 export function Scenery() {
   return (
     <div className="scenery" aria-hidden="true">
-      <svg viewBox="0 0 1440 900" preserveAspectRatio="xMidYMax slice">
+      <svg className="sc-main" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMax slice">
         <defs>
           <linearGradient id="sc-sky" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0" stopColor="#8fb5d3" />
@@ -90,14 +90,14 @@ export function Scenery() {
 
         <rect width="1440" height="900" filter="url(#sc-paper)" />
 
-        <g className="sc-sway">
+        <g className="sc-sway sc-lantern-wide">
           <circle cx="118" cy="498" r="74" fill="url(#sc-lantern-glow)" />
           <path d="M118 352C118 396 115 428 118 448" stroke="#5a3a2a" strokeWidth="3" fill="none" strokeLinecap="round" />
           <rect x="92" y="448" width="52" height="70" rx="24" fill="#f0b15e" stroke="#5a3a2a" strokeWidth="3" />
           <path d="M96 470H140M96 494H140" stroke="#c4653a" strokeWidth="2" opacity="0.75" />
           <rect x="104" y="516" width="28" height="8" rx="3" fill="#5a3a2a" />
         </g>
-        <g className="sc-sway sc-sway-late">
+        <g className="sc-sway sc-sway-late sc-lantern-wide">
           <circle cx="1320" cy="540" r="66" fill="url(#sc-lantern-glow)" />
           <path d="M1320 394C1324 436 1316 468 1320 486" stroke="#5a3a2a" strokeWidth="3" fill="none" strokeLinecap="round" />
           <rect x="1296" y="486" width="48" height="64" rx="22" fill="#f4bc6c" stroke="#5a3a2a" strokeWidth="3" />
@@ -112,6 +112,25 @@ export function Scenery() {
           <circle cx="700" cy="700" r="2.5" />
         </g>
       </svg>
+      <NarrowLantern side="left" />
+      <NarrowLantern side="right" />
     </div>
+  );
+}
+
+/** 窄屏竖图会把画面两侧裁掉，聊天屏用这两盏同样画法的灯笼挂在纸卡两侧的空隙里。 */
+function NarrowLantern({ side }: { side: "left" | "right" }) {
+  const warm = side === "left" ? "#f0b15e" : "#f4bc6c";
+  const drop = side === "left" ? 170 : 290;
+  return (
+    <svg className={`sc-narrow sc-narrow-${side}`} viewBox={`0 0 60 ${drop + 72}`}>
+      <g className={side === "left" ? "sc-sway" : "sc-sway sc-sway-late"}>
+        <circle cx="30" cy={drop + 36} r="30" fill="url(#sc-lantern-glow)" />
+        <path d={`M30 0C30 ${drop * 0.4} 27 ${drop * 0.75} 30 ${drop}`} stroke="#5a3a2a" strokeWidth="3" fill="none" strokeLinecap="round" />
+        <rect x="7" y={drop} width="46" height="62" rx="21" fill={warm} stroke="#5a3a2a" strokeWidth="3" />
+        <path d={`M11 ${drop + 20}H49M11 ${drop + 42}H49`} stroke="#c4653a" strokeWidth="2" opacity="0.75" />
+        <rect x="17" y={drop + 60} width="26" height="7" rx="3" fill="#5a3a2a" />
+      </g>
+    </svg>
   );
 }

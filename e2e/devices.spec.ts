@@ -144,13 +144,18 @@ test("the chat paper leaves the evening scenery visible around it", async ({ bro
   for (const viewport of [
     { width: 1440, height: 900 },
     { width: 390, height: 844 },
+    { width: 360, height: 780 },
   ]) {
     const relay = createRelay();
     const context = await browser.newContext({ viewport });
     const page = await context.newPage();
     await page.route(RELAY_GLOB, (route) => relay.handle(route));
+    await page.goto(home);
+    await page.getByTestId("ui-confirm").click();
+    await expect(page.locator(".sc-narrow")).toHaveCount(2);
+    await expect(page.locator(".sc-narrow").first()).toBeHidden();
     await enterGroupOne(page, "kai");
-    await expect(page.locator(".scenery svg")).toBeVisible();
+    await expect(page.locator(".scenery .sc-main")).toBeVisible();
     const thread = (await page.locator(".thread").boundingBox())!;
     const topbar = (await page.locator(".topbar").boundingBox())!;
     expect(thread.x, `${viewport.width}`).toBeGreaterThanOrEqual(10);
@@ -164,6 +169,22 @@ test("the chat paper leaves the evening scenery visible around it", async ({ bro
     const alpha = Number(paper.background.match(/rgba\([^)]*,\s*([\d.]+)\)/)?.[1] ?? 1);
     expect(alpha).toBeLessThan(0.9);
     expect(paper.border).not.toBe("0px");
+    const narrow = page.locator(".sc-narrow");
+    if (viewport.width < 900) {
+      expect(alpha).toBeLessThan(0.75);
+      for (const [index, side] of [[0, "left"], [1, "right"]] as const) {
+        await expect(narrow.nth(index)).toBeVisible();
+        const lantern = (await narrow.nth(index).boundingBox())!;
+        if (side === "left") expect(lantern.x + lantern.width).toBeLessThanOrEqual(thread.x + 1);
+        else expect(lantern.x).toBeGreaterThanOrEqual(thread.x + thread.width - 1);
+        expect(lantern.x).toBeGreaterThanOrEqual(0);
+        expect(lantern.x + lantern.width).toBeLessThanOrEqual(viewport.width);
+        expect(lantern.y + lantern.height).toBeGreaterThan(topbar.y + topbar.height + 20);
+      }
+    } else {
+      await expect(narrow.first()).toBeHidden();
+      await expect(narrow.nth(1)).toBeHidden();
+    }
     await context.close();
   }
 });

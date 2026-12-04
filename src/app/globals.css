@@ -69,7 +69,7 @@ button {
   pointer-events: none;
 }
 
-.scenery svg {
+.scenery .sc-main {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -126,6 +126,37 @@ button {
   }
   50% {
     opacity: 1;
+  }
+}
+
+.sc-narrow {
+  display: none;
+  position: absolute;
+  top: 0;
+  width: 30px;
+  height: auto;
+  overflow: visible;
+}
+
+@media (max-width: 899px) {
+  :root {
+    --chat-side: clamp(42px, 12vw, 64px);
+  }
+
+  .app[data-screen="chat"] .sc-lantern-wide {
+    display: none;
+  }
+
+  .app[data-screen="chat"] .sc-narrow {
+    display: block;
+  }
+
+  .sc-narrow-left {
+    left: calc(var(--chat-side) / 2 - 15px);
+  }
+
+  .sc-narrow-right {
+    right: calc(var(--chat-side) / 2 - 15px);
   }
 }
 
@@ -1194,7 +1225,7 @@ main,
   }
 
   .chat {
-    padding: 14px 14px 22px;
+    padding: 14px var(--chat-side) 26px;
     gap: 0;
   }
 
@@ -1203,7 +1234,8 @@ main,
   }
 
   .thread {
-    background: rgba(255, 248, 238, 0.84);
+    background: rgba(255, 248, 238, 0.66);
+    backdrop-filter: blur(1.5px);
   }
 
   .mobile-back {
@@ -1263,7 +1295,31 @@ main,
   .chat {
     height: calc(100vh - 58px);
     height: calc(100dvh - 58px);
-    padding: 12px 12px 20px;
+    padding: 12px var(--chat-side) 24px;
+  }
+
+  .thread-head {
+    flex-wrap: wrap;
+    row-gap: 8px;
+    padding: 10px 12px;
+  }
+
+  .presence {
+    flex: 1 1 100%;
+  }
+
+  .composer {
+    padding: 12px 12px 14px;
+  }
+
+  .draft {
+    padding: 0 12px;
+    font-size: 15px;
+  }
+
+  .send {
+    min-width: 0;
+    padding: 0 14px;
   }
 
   .brand {
