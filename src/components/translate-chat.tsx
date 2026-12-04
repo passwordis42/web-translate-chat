@@ -206,7 +206,7 @@ export default function TranslateChat() {
   );
   messagesRef.current = messages;
   const members = activeId ? (membersByGroup[activeId] ?? null) : null;
-  const empty = showsEmptyState(messages);
+  const empty = showsEmptyState(messages, members);
 
   useEffect(() => {
     const node = scroller.current;
@@ -285,7 +285,7 @@ export default function TranslateChat() {
         if (cursor == null) return;
       }
       await join();
-      if (stopped) return;
+      if (stopped || document.visibilityState !== "visible") return;
       const page = await pollMessages(currentGroup.code, cursor, targetLang, memberId);
       if (stopped || !page.ok) return;
       if (page.members) {

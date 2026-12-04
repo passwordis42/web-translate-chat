@@ -188,3 +188,73 @@ test("the chat paper leaves the evening scenery visible around it", async ({ bro
     await context.close();
   }
 });
+
+test("a phone chat keeps the header, the join note and the placeholder on one line", async ({ browser }) => {
+  test.setTimeout(60_000);
+  for (const width of [390, 360]) {
+    const relay = createRelay();
+    const context = await browser.newContext({ viewport: { width, height: 800 } });
+    const page = await context.newPage();
+    await page.route(RELAY_GLOB, (route) => relay.handle(route));
+    await enterGroupOne(page, "甲核");
+    const note = page.getByTestId("join-note").filter({ hasText: "甲核 进入了这个聊天" });
+    await expect(note).toHaveCount(1);
+    await page.evaluate(() => document.fonts.ready);
+    const result = await page.evaluate(`(() => {
+      const box = (s) => document.querySelector(s).getBoundingClientRect();
+      const pill = box(".tr-pill"), presence = box(".presence");
+      const note = document.querySelector("[data-testid=join-note] span");
+      const noteLines = note.getClientRects().length;
+      const draft = document.querySelector(".draft");
+      const cs = getComputedStyle(draft);
+      const ctx = document.createElement("canvas").getContext("2d");
+      ctx.font = cs.fontSize + " " + cs.fontFamily;
+      return {
+        sameRow: Math.abs((pill.top + pill.bottom) / 2 - (presence.top + presence.bottom) / 2) < 6,
+        backOneLine: box(".mobile-back").height < 24,
+        noteHeight: box("[data-testid=join-note]").height,
+        noteLines,
+        placeholder: draft.placeholder,
+        fits: ctx.measureText(draft.placeholder).width <= draft.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) + 0.5,
+      };
+    })()`) as { sameRow: boolean; backOneLine: boolean; noteHeight: number; noteLines: number; placeholder: string; fits: boolean };
+    expect(result.sameRow, `${width}`).toBe(true);
+    expect(result.backOneLine, `${width}`).toBe(true);
+    expect(result.noteLines, `${width}`).toBe(1);
+    expect(result.noteHeight, `${width}`).toBeLessThan(34);
+    expect(result.placeholder).toBe("打字发消息，按回车发送");
+    expect(result.fits, `${width}`).toBe(true);
+    const send = (await page.locator(".send").boundingBox())!;
+    expect(send.width).toBeGreaterThanOrEqual(44);
+    expect(send.height).toBeGreaterThanOrEqual(44);
+    await context.close();
+  }
+});
+
+test("people in the member list hide the empty hint even without a join note on screen", async ({ browser }) => {
+  test.setTimeout(60_000);
+  const relay = createRelay();
+  const first = await browser.newContext();
+  const second = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const pageA = await first.newPage();
+  const pageB = await second.newPage();
+  await pageA.route(RELAY_GLOB, (route) => relay.handle(route));
+  await pageB.route(RELAY_GLOB, (route) => relay.handle(route));
+  await enterGroupOne(pageA, "甲核");
+  await enterGroupOne(pageB, "乙");
+  await expect(pageB.getByTestId("member")).toHaveCount(2);
+
+  await pageB.evaluate(() => {
+    for (const key of Object.keys(localStorage)) if (key.startsWith("wtc_history_")) localStorage.removeItem(key);
+  });
+  await pageB.reload();
+  await pageB.getByTestId("ui-confirm").click();
+  await pageB.getByTestId("name-input").fill("乙");
+  await pageB.getByTestId("name-confirm").click();
+  await expect(pageB.getByTestId("member")).toHaveCount(2);
+  await expect(pageB.getByTestId("join-note")).toHaveCount(0);
+  await expect(pageB.getByTestId("bubble")).toHaveCount(0);
+  await expect(pageB.getByTestId("empty")).toHaveCount(0);
+  await first.close();
+  await second.close();
+});

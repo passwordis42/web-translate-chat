@@ -68,9 +68,12 @@ export function shouldRequestTranslation(
   return message.kind !== "join" && !message.mine && message.delivery === "sent" && message.status === "pending";
 }
 
-/** 进群提示也算聊天里已有的内容，有任何一条就不再显示空状态。 */
-export function showsEmptyState(messages: readonly unknown[]): boolean {
-  return messages.length === 0;
+/**
+ * 进群提示也算聊天里已有的内容。新设备只从进群那一刻往后收，看不到之前的进群提示，
+ * 所以成员条里已经有人时也不显示空状态。members 为 null 表示云函数还没返回成员。
+ */
+export function showsEmptyState(messages: readonly unknown[], members: readonly unknown[] | null): boolean {
+  return messages.length === 0 && (members === null || members.length === 0);
 }
 
 export function speakerName(

@@ -274,9 +274,15 @@ describe("join notices", () => {
 
   it("hides the empty chat hint once a join notice is in the list", () => {
     const merged = mergeRelayMessages([], [notice], new Set(), "zh");
-    assert.equal(showsEmptyState([]), true);
-    assert.equal(showsEmptyState(merged.messages), false);
-    assert.equal(showsEmptyState([...merged.messages, sample]), false);
+    assert.equal(showsEmptyState([], null), true);
+    assert.equal(showsEmptyState([], []), true);
+    assert.equal(showsEmptyState(merged.messages, null), false);
+    assert.equal(showsEmptyState([...merged.messages, sample], []), false);
+  });
+
+  it("hides the empty chat hint when the member list already has people", () => {
+    const members = [{ name: "甲核", joinedAt: "2026-12-05T08:00:00.000Z", you: false }];
+    assert.equal(showsEmptyState([], members), false);
   });
 
   it("puts the entered name into the notice copy in every interface language", () => {
