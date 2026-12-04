@@ -2,6 +2,9 @@ const http = require("http");
 const { URL } = require("url");
 const cloudbase = require("@cloudbase/node-sdk");
 const {
+  GROUP_CODES,
+  announcesJoin,
+  clearEpochOf,
   decideJoin,
   decideSend,
   normalizeId,
@@ -10,6 +13,7 @@ const {
   parseModelContent,
   retentionCutoff,
   routePath,
+  validateAdminCode,
   validateGroupCode,
   validateLang,
 } = require("./logic");
@@ -150,6 +154,25 @@ async function currentSeq(db, groupCode) {
   return data && data[0] ? Number(data[0].seq) : 0;
 }
 
+async function readClearEpoch(db) {
+  const { data, error } = await db.from("chat_clears").select("id").order("id", { ascending: false }).limit(1);
+  if (error) throw error;
+  return clearEpochOf(data);
+}
+
+/** 还没执行清空迁移时，收发照常，只是不带清空次数。 */
+async function clearEpochOrNull(db) {
+  try {
+    return await readClearEpoch(db);
+  } catch {
+    return null;
+  }
+}
+
+function withClearEpoch(data, clearEpoch) {
+  return clearEpoch == null ? data : { ...data, clearEpoch };
+}
+
 async function loadTranslations(db, ids, targetLang) {
   if (!ids.length || !validateLang(targetLang)) return new Map();
   const { data, error } = await db
@@ -169,7 +192,7 @@ async function handleCursor(res, groupCode) {
   const db = database();
   await purgeExpired(db);
   const seq = await currentSeq(db, groupCode);
-  sendJson(res, 200, { ok: true, seq });
+  sendJson(res, 200, withClearEpoch({ ok: true, seq }, await clearEpochOrNull(db)));
 }
 
 async function handlePoll(res, url) {
@@ -200,11 +223,19 @@ async function handlePoll(res, url) {
     targetLang,
   );
   const members = await loadMembers(db, groupCode, memberId);
-  sendJson(res, 200, {
-    ok: true,
-    messages: rows.map((row) => toMessage(row, translations.get(row.id) || null)),
-    members,
-  });
+  const clearEpoch = await clearEpochOrNull(db);
+  sendJson(
+    res,
+    200,
+    withClearEpoch(
+      {
+        ok: true,
+        messages: rows.map((row) => toMessage(row, translations.get(row.id) || null)),
+        members,
+      },
+      clearEpoch,
+    ),
+  );
 }
 
 async function handleJoin(res, body) {
@@ -241,7 +272,7 @@ async function handleJoin(res, body) {
     if (error) throw error;
   }
   let notice = null;
-  if (decision !== "same") {
+  if (announcesJoin(decision, body.rejoin)) {
     const { data: existingRows, error: existingError } = await db
       .from("chat_messages")
       .select(MESSAGE_COLUMNS)
@@ -299,6 +330,33 @@ async function handleSend(res, body) {
   const row = inserted && inserted[0];
   if (!row) throw new Error("insert_empty");
   sendJson(res, 200, { ok: true, duplicate: false, message: toMessage(row, null) });
+}
+
+/**
+ * 一次清掉五个群的消息、进群提示、译文和成员，再记一次清空。
+ * 序号不重置：清空后新消息的序号接着往上走。网页看到清空次数变了，就把自己的接收位置归零重拉。
+ * 先读清空次数，清空表不存在就在删数据之前报错。
+ */
+async function handleAdminClear(res, body) {
+  if (!validateAdminCode(body.code)) {
+    sendJson(res, 403, { ok: false, error: "bad_admin_code" });
+    return;
+  }
+  const db = database();
+  await readClearEpoch(db);
+  const groups = [...GROUP_CODES];
+  const { error: translationError } = await db.from("chat_translations").delete().neq("message_id", "");
+  if (translationError) throw translationError;
+  const { error: messageError } = await db.from("chat_messages").delete().in("group_code", groups);
+  if (messageError) throw messageError;
+  const { error: memberError } = await db.from("chat_members").delete().in("group_code", groups);
+  if (memberError) throw memberError;
+  const { data: inserted, error: clearError } = await db
+    .from("chat_clears")
+    .insert({ cleared_at: new Date().toISOString() })
+    .select("id");
+  if (clearError) throw clearError;
+  sendJson(res, 200, { ok: true, clearEpoch: clearEpochOf(inserted) });
 }
 
 async function callQwen(text, targetLang) {
@@ -421,7 +479,7 @@ const server = http.createServer(async (req, res) => {
       await handlePoll(res, url);
       return;
     }
-    if (req.method === "POST" && (path === "/messages" || path === "/translate" || path === "/join")) {
+    if (req.method === "POST" && (path === "/messages" || path === "/translate" || path === "/join" || path === "/admin/clear")) {
       const body = await readJson(req);
       if (!body || typeof body !== "object") {
         sendJson(res, 400, { ok: false, error: "bad_json" });
@@ -429,6 +487,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (path === "/messages") await handleSend(res, body);
       else if (path === "/join") await handleJoin(res, body);
+      else if (path === "/admin/clear") await handleAdminClear(res, body);
       else await handleTranslate(res, body);
       return;
     }

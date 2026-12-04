@@ -1,10 +1,16 @@
 /** 五个群的码。可以出现在公开页面里。对应关系仍是暂定顺序，不是医生指定的。 */
 const GROUP_CODES = new Set(["11", "22", "33", "44", "55"]);
 const LANGS = new Set(["zh", "ja", "en"]);
+/** 管理员清空用的码。和群码一样写在公开页面里，只防手滑，不当密码用。 */
+const ADMIN_CODE = "888";
 const RETENTION_MS = 24 * 60 * 60 * 1000;
 
 function validateGroupCode(code) {
   return typeof code === "string" && GROUP_CODES.has(code);
+}
+
+function validateAdminCode(code) {
+  return code === ADMIN_CODE;
 }
 
 function validateLang(lang) {
@@ -52,6 +58,16 @@ function decideJoin(existing, name) {
   return "same";
 }
 
+/** 清空后还在群里的人重新报到（rejoin）只恢复成员，不再发进群提示。 */
+function announcesJoin(decision, rejoin) {
+  return decision !== "same" && rejoin !== true;
+}
+
+/** 清空次数：chat_clears 里最大的 id。一次都没清过是 0。 */
+function clearEpochOf(rows) {
+  return rows && rows[0] ? Number(rows[0].id) : 0;
+}
+
 function retentionCutoff(nowMs) {
   return new Date(nowMs - RETENTION_MS).toISOString();
 }
@@ -90,13 +106,17 @@ function routePath(pathname) {
 module.exports = {
   GROUP_CODES,
   LANGS,
+  ADMIN_CODE,
   validateGroupCode,
+  validateAdminCode,
   validateLang,
   normalizeId,
   normalizeName,
   normalizeText,
   decideSend,
   decideJoin,
+  announcesJoin,
+  clearEpochOf,
   retentionCutoff,
   parseModelContent,
   routePath,

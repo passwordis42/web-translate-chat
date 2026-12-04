@@ -6,16 +6,34 @@
 
 `chat_messages.sender_name` 已在线上（迁移版本 `20261205013000`，只加了可空文本列，没有执行 002 里的长度约束）。线上函数已经返回发送者名称。
 
-## 进群提示和成员昵称（待上线）
+## 管理员清空（待上线）
 
-仓库里的函数代码比线上多了 `POST /join` 和成员列表，要先改库、再更新函数：
+进群提示和成员昵称已在线上（迁移版本 `20261205014000`）。仓库里的函数又多了 `POST /admin/clear` 和清空次数，要先改库、再更新函数：
 
-1. 在该环境的 PostgreSQL 执行 `cloudfunctions/web-translate-chat/migrations/003_members.sql`。它给 `chat_messages` 加 `kind` 列（`text` 或 `join`，默认 `text`，旧行不受影响），新建 `chat_members` 表（群组码、成员 ID、昵称、进群时间、最后轮询时间）并打开行级安全。不删数据。
-2. 用 SCF `UpdateFunctionCode` 内联 `ZipFile` 更新已有的 `web-translate-chat-http`，不带 `Handler`。压缩包按上次更新的方式打 `cloudfunctions/web-translate-chat/`，这次改的只有 `index.js` 和 `logic.js`，依赖没变。不新建函数，不改环境变量里的密钥。
+1. 在该环境的 PostgreSQL 执行 `cloudfunctions/web-translate-chat/migrations/20261205020000_chat_clears.sql`。它只新建 `chat_clears` 表（`id` 自增、`cleared_at` 时间）并打开行级安全，不加策略，不动现有表和数据。
+2. 用 SCF `UpdateFunctionCode` 内联 `ZipFile` 更新已有的 `web-translate-chat-http`，不带 `Handler`。压缩包仍打 `cloudfunctions/web-translate-chat/`，这次改的只有 `index.js` 和 `logic.js`，依赖没变。不新建函数，不改环境变量里的密钥。
 
-顺序不能反：新函数查询 `kind` 列和 `chat_members` 表，没执行迁移就更新函数，轮询会报错。
+顺序最好不反。万一函数先上了：收发和轮询照常，只是不带清空次数；`/admin/clear` 会在删任何数据之前因为找不到 `chat_clears` 报 500，网页提示清空失败。
 
-页面对旧函数兼容：`/join` 返回 404 时不再重试，轮询没有 `members` 时不显示成员条，聊天照常。
+页面对旧函数兼容：`/admin/clear` 返回 404 时管理页提示「清空失败：云函数还没有清空功能」，不报成功；轮询没有 `clearEpoch` 时什么都不重置。
+
+### 清空协议
+
+- `POST /admin/clear`，正文 `{ code: "888" }`。码不对返回 403。码和群码一样写在公开页面里，只防手滑，不当密码。
+- 函数先读一次 `chat_clears`（表不在就报错，什么都不删），再依次删除全部 `chat_translations`、五个群的 `chat_messages`（含进群提示）和 `chat_members`，最后在 `chat_clears` 插一行，返回 `{ ok: true, clearEpoch }`。
+- 清空次数 `clearEpoch` 是 `chat_clears` 里最大的 `id`，一次都没清过是 `0`。`GET /cursor` 和 `GET /messages` 都多返回这一项。
+- 序号不重置。清空用的是删除，`chat_messages.seq` 接着往上走。
+- `POST /join` 多收一个可选的 `rejoin: true`：只恢复成员，不写进群提示。网页在清空后重新报到时用它。
+
+### 清空后网页怎么做
+
+- 每台浏览器按群记下自己看到的清空次数（`localStorage` 的 `wtc_clear_<群>`）。第一次进群时跟着接收位置一起从 `/cursor` 记下。
+- 轮询返回的清空次数和记下的不同（没记过按 0 算），就清掉这个群的本地聊天记录，把接收位置改成 `0`，记下新的清空次数，然后马上从 `0` 重拉。因为清空后云端只剩清空之后写入的行，从 `0` 拉到的就是清空后的新消息；就算以后有人重置了序号，从 `0` 拉也不会卡在旧位置。
+- 正在聊天的人清空后用 `rejoin` 重新报到，成员条恢复，不出现新的进群提示。
+- 清空时不在这个群页面的浏览器，下次打开这个群的第一次轮询就会重置。
+- 「新设备从现在开始收」不变：第一次进群的浏览器仍按 `/cursor` 当时的序号开始。
+
+## 进群提示和成员昵称
 
 ### 协议
 
@@ -34,7 +52,7 @@
 
 - 类型：HTTP 云函数，监听 `9000`。`scf_bootstrap` 使用 Node.js 18。
 - 建议运行时：`Nodejs18.15`。超时设到 60 秒，翻译可能超过默认的几秒。
-- 网关路径：`/web-translate-chat`。路径不透传，函数自己处理 `/messages`、`/translate`、`/join`、`/cursor`、`/health`。函数也接受带此前缀的路径。
+- 网关路径：`/web-translate-chat`。路径不透传，函数自己处理 `/messages`、`/translate`、`/join`、`/admin/clear`、`/cursor`、`/health`。函数也接受带此前缀的路径。
 - 访问鉴权保持关闭。
 - 默认 HTTP 域名：`yishengstudio-001-d7d9opfc0d2452-1511649837.ap-shanghai.app.tcloudbase.com`。
 - 函数对 `https://passwordis42.github.io` 返回 `Access-Control-Allow-Origin`，以及 GET、POST、OPTIONS 和 `Content-Type`。公开测试页靠这组头。更新函数时保留它们。
@@ -47,12 +65,13 @@
 
 ## 数据库
 
-在该环境的 PostgreSQL 依次执行 `cloudfunctions/web-translate-chat/migrations/` 下的迁移。001 和 `sender_name` 列已在线上，003 还没有执行。
+在该环境的 PostgreSQL 依次执行 `cloudfunctions/web-translate-chat/migrations/` 下的迁移。001、`sender_name` 列和 003 已在线上，`20261205020000_chat_clears.sql` 还没有执行。
 
 - `chat_messages` 保存原文和发送者名称。客户端消息 ID 唯一，重复提交同一 ID 且正文相同则返回原记录。线上已有可空的 `sender_name` 列。仓库里的 `migrations/002_sender_name.sql` 还写了 1 到 40 字的约束，这条约束没有在线上执行。
 - `chat_translations` 按消息 ID 和译文语言各存一条。失败也留下记录，原文不删。
 - 云函数在收发时删除超过约 24 小时的行。没有已读标记，有人看过也不因此删除。
 - `chat_members` 记每个群里进过的成员和昵称，供成员条显示。
+- `chat_clears` 每次管理员清空插一行，最大 `id` 就是清空次数。它不随 24 小时保留期删除。
 - 这些表都打开了行级安全，没有给匿名或登录用户策略。浏览器不要直接访问表。云函数需要表所有者或具备 BYPASSRLS 的连接。如果函数自己被行级安全挡住，只给函数使用的角色授权。
 
 ## 手机上的行为

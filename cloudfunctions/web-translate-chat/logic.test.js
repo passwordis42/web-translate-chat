@@ -1,6 +1,8 @@
 const assert = require("node:assert/strict");
 const { describe, it } = require("node:test");
 const {
+  announcesJoin,
+  clearEpochOf,
   decideJoin,
   decideSend,
   normalizeId,
@@ -9,6 +11,7 @@ const {
   parseModelContent,
   retentionCutoff,
   routePath,
+  validateAdminCode,
   validateGroupCode,
   validateLang,
 } = require("./logic");
@@ -58,5 +61,23 @@ describe("relay rules", () => {
     assert.equal(routePath("/web-translate-chat/messages"), "/messages");
     assert.equal(routePath("/messages"), "/messages");
     assert.equal(routePath("/web-translate-chat"), "/");
+  });
+
+  it("accepts only 888 as the admin code", () => {
+    assert.equal(validateAdminCode("888"), true);
+    for (const code of ["88", "8888", 888, "11", "", null, undefined]) assert.equal(validateAdminCode(code), false);
+  });
+
+  it("re-registering after a clear restores the member without a join notice", () => {
+    assert.equal(announcesJoin("new", true), false);
+    assert.equal(announcesJoin("new", undefined), true);
+    assert.equal(announcesJoin("renamed", false), true);
+    assert.equal(announcesJoin("same", undefined), false);
+  });
+
+  it("reads the clear count as the newest clear id, 0 before any clear", () => {
+    assert.equal(clearEpochOf([]), 0);
+    assert.equal(clearEpochOf(null), 0);
+    assert.equal(clearEpochOf([{ id: "7" }]), 7);
   });
 });
