@@ -42,6 +42,16 @@ function decideSend(existing, incoming) {
   return "conflict";
 }
 
+/**
+ * 同一台设备再次进群：第一次进来或换了名字才发进群提示。
+ * 刷新页面、回到列表再进来，名字没变就不再提示。
+ */
+function decideJoin(existing, name) {
+  if (!existing) return "new";
+  if (existing.name !== name) return "renamed";
+  return "same";
+}
+
 function retentionCutoff(nowMs) {
   return new Date(nowMs - RETENTION_MS).toISOString();
 }
@@ -86,6 +96,7 @@ module.exports = {
   normalizeName,
   normalizeText,
   decideSend,
+  decideJoin,
   retentionCutoff,
   parseModelContent,
   routePath,

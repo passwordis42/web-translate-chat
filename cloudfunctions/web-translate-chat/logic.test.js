@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const { describe, it } = require("node:test");
 const {
+  decideJoin,
   decideSend,
   normalizeId,
   normalizeName,
@@ -27,6 +28,12 @@ describe("relay rules", () => {
     assert.equal(decideSend(existing, { groupCode: "11", text: "Hello" }), "duplicate");
     assert.equal(decideSend(existing, { groupCode: "11", text: "Other" }), "conflict");
     assert.equal(decideSend(existing, { groupCode: "22", text: "Hello" }), "conflict");
+  });
+
+  it("posts a join notice only for a new member or a new name", () => {
+    assert.equal(decideJoin(null, "七U"), "new");
+    assert.equal(decideJoin({ name: "七U" }, "七U"), "same");
+    assert.equal(decideJoin({ name: "七U" }, "医生"), "renamed");
   });
 
   it("keeps about 24 hours and ignores a read flag", () => {

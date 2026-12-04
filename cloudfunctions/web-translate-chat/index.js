@@ -2,6 +2,7 @@ const http = require("http");
 const { URL } = require("url");
 const cloudbase = require("@cloudbase/node-sdk");
 const {
+  decideJoin,
   decideSend,
   normalizeId,
   normalizeName,
@@ -16,6 +17,8 @@ const {
 const QWEN_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions";
 const QWEN_MODEL = "qwen3.8-flash";
 const ENV_ID = "yishengstudio-001-d7d9opfc0d2452";
+const MESSAGE_COLUMNS = "seq,id,group_code,body,sender_name,kind,created_at";
+const SEEN_REFRESH_MS = 60 * 1000;
 
 let app;
 
@@ -76,6 +79,7 @@ function toMessage(row, translation) {
     text: row.body,
     createdAt: row.created_at,
     authorName: row.sender_name || null,
+    kind: row.kind === "join" ? "join" : "text",
     translation: translation
       ? {
           status: translation.status,
@@ -102,6 +106,37 @@ async function purgeExpired(db) {
   if (translationError) throw translationError;
   const { error: messageError } = await db.from("chat_messages").delete().in("id", ids);
   if (messageError) throw messageError;
+}
+
+async function purgeMembers(db) {
+  const { error } = await db.from("chat_members").delete().lt("seen_at", retentionCutoff(Date.now()));
+  if (error) throw error;
+}
+
+async function loadMembers(db, groupCode, memberId) {
+  const { data, error } = await db
+    .from("chat_members")
+    .select("member_id,name,joined_at")
+    .eq("group_code", groupCode)
+    .order("joined_at", { ascending: true })
+    .limit(50);
+  if (error) throw error;
+  return (data || []).map((row) => ({
+    name: row.name,
+    joinedAt: row.joined_at,
+    you: Boolean(memberId) && row.member_id === memberId,
+  }));
+}
+
+async function touchMember(db, groupCode, memberId) {
+  const stale = new Date(Date.now() - SEEN_REFRESH_MS).toISOString();
+  const { error } = await db
+    .from("chat_members")
+    .update({ seen_at: new Date().toISOString() })
+    .eq("group_code", groupCode)
+    .eq("member_id", memberId)
+    .lt("seen_at", stale);
+  if (error) throw error;
 }
 
 async function currentSeq(db, groupCode) {
@@ -145,11 +180,14 @@ async function handlePoll(res, url) {
     sendJson(res, 400, { ok: false, error: "bad_query" });
     return;
   }
+  const memberId = normalizeId(url.searchParams.get("memberId"));
   const db = database();
   await purgeExpired(db);
+  await purgeMembers(db);
+  if (memberId) await touchMember(db, groupCode, memberId);
   const { data, error } = await db
     .from("chat_messages")
-    .select("seq,id,group_code,body,sender_name,created_at")
+    .select(MESSAGE_COLUMNS)
     .eq("group_code", groupCode)
     .gt("seq", after)
     .order("seq", { ascending: true })
@@ -158,13 +196,72 @@ async function handlePoll(res, url) {
   const rows = data || [];
   const translations = await loadTranslations(
     db,
-    rows.map((row) => row.id),
+    rows.filter((row) => row.kind !== "join").map((row) => row.id),
     targetLang,
   );
+  const members = await loadMembers(db, groupCode, memberId);
   sendJson(res, 200, {
     ok: true,
     messages: rows.map((row) => toMessage(row, translations.get(row.id) || null)),
+    members,
   });
+}
+
+async function handleJoin(res, body) {
+  const groupCode = body.groupCode;
+  const memberId = normalizeId(body.memberId);
+  const noticeId = normalizeId(body.id);
+  const name = normalizeName(body.name);
+  if (!validateGroupCode(groupCode) || !memberId || !noticeId || !name) {
+    sendJson(res, 400, { ok: false, error: "bad_join" });
+    return;
+  }
+  const db = database();
+  await purgeMembers(db);
+  const { data: memberRows, error: memberError } = await db
+    .from("chat_members")
+    .select("member_id,name")
+    .eq("group_code", groupCode)
+    .eq("member_id", memberId)
+    .limit(1);
+  if (memberError) throw memberError;
+  const decision = decideJoin(memberRows && memberRows[0], name);
+  const now = new Date().toISOString();
+  if (decision === "new") {
+    const { error } = await db
+      .from("chat_members")
+      .insert({ group_code: groupCode, member_id: memberId, name, joined_at: now, seen_at: now });
+    if (error) throw error;
+  } else {
+    const { error } = await db
+      .from("chat_members")
+      .update({ name, seen_at: now })
+      .eq("group_code", groupCode)
+      .eq("member_id", memberId);
+    if (error) throw error;
+  }
+  let notice = null;
+  if (decision !== "same") {
+    const { data: existingRows, error: existingError } = await db
+      .from("chat_messages")
+      .select(MESSAGE_COLUMNS)
+      .eq("id", noticeId)
+      .limit(1);
+    if (existingError) throw existingError;
+    const existing = existingRows && existingRows[0];
+    if (existing) {
+      notice = toMessage(existing, null);
+    } else {
+      const { data: inserted, error: insertError } = await db
+        .from("chat_messages")
+        .insert({ id: noticeId, group_code: groupCode, body: name, sender_name: name, kind: "join" })
+        .select(MESSAGE_COLUMNS);
+      if (insertError) throw insertError;
+      notice = inserted && inserted[0] ? toMessage(inserted[0], null) : null;
+    }
+  }
+  const members = await loadMembers(db, groupCode, memberId);
+  sendJson(res, 200, { ok: true, notice, members });
 }
 
 async function handleSend(res, body) {
@@ -180,12 +277,12 @@ async function handleSend(res, body) {
   await purgeExpired(db);
   const { data: existingRows, error: existingError } = await db
     .from("chat_messages")
-    .select("seq,id,group_code,body,sender_name,created_at")
+    .select(MESSAGE_COLUMNS)
     .eq("id", id)
     .limit(1);
   if (existingError) throw existingError;
   const existing = existingRows && existingRows[0];
-  const decision = decideSend(existing, { groupCode, text });
+  const decision = existing && existing.kind === "join" ? "conflict" : decideSend(existing, { groupCode, text });
   if (decision === "conflict") {
     sendJson(res, 409, { ok: false, error: "id_conflict" });
     return;
@@ -196,8 +293,8 @@ async function handleSend(res, body) {
   }
   const { data: inserted, error: insertError } = await db
     .from("chat_messages")
-    .insert({ id, group_code: groupCode, body: text, sender_name: authorName })
-    .select("seq,id,group_code,body,sender_name,created_at");
+    .insert({ id, group_code: groupCode, body: text, sender_name: authorName, kind: "text" })
+    .select(MESSAGE_COLUMNS);
   if (insertError) throw insertError;
   const row = inserted && inserted[0];
   if (!row) throw new Error("insert_empty");
@@ -253,7 +350,7 @@ async function handleTranslate(res, body) {
   const db = database();
   const { data: rows, error } = await db
     .from("chat_messages")
-    .select("seq,id,group_code,body,sender_name,created_at")
+    .select(MESSAGE_COLUMNS)
     .eq("id", id)
     .eq("group_code", groupCode)
     .limit(1);
@@ -261,6 +358,10 @@ async function handleTranslate(res, body) {
   const row = rows && rows[0];
   if (!row) {
     sendJson(res, 404, { ok: false, error: "not_found" });
+    return;
+  }
+  if (row.kind === "join") {
+    sendJson(res, 400, { ok: false, error: "not_translatable" });
     return;
   }
   const parsed = await callQwen(row.body, targetLang);
@@ -320,13 +421,14 @@ const server = http.createServer(async (req, res) => {
       await handlePoll(res, url);
       return;
     }
-    if (req.method === "POST" && (path === "/messages" || path === "/translate")) {
+    if (req.method === "POST" && (path === "/messages" || path === "/translate" || path === "/join")) {
       const body = await readJson(req);
       if (!body || typeof body !== "object") {
         sendJson(res, 400, { ok: false, error: "bad_json" });
         return;
       }
       if (path === "/messages") await handleSend(res, body);
+      else if (path === "/join") await handleJoin(res, body);
       else await handleTranslate(res, body);
       return;
     }
