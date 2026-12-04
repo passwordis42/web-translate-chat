@@ -250,6 +250,18 @@ const en: Copy = {
 
 export const COPY: Record<Lang, Copy> = { zh, ja, en };
 
+/** 日文没有空格，窄屏换行会把词拆开。这些短语各自不断开，只在短语之间换行；拼起来必须等于原文案。 */
+export const JA_PHRASES: Partial<Record<keyof Copy, readonly string[]>> = {
+  back: ["グループ一覧", "へ戻る"],
+  typingOnly: ["文字だけ送れます。", "空白は", "送信されません。"],
+};
+
+export function phrasesFor(ui: Lang, key: keyof Copy): readonly string[] | null {
+  if (ui !== "ja") return null;
+  const phrases = JA_PHRASES[key];
+  return phrases && phrases.join("") === COPY.ja[key] ? phrases : null;
+}
+
 export function targetName(ui: Lang, target: Lang): string {
   return GLOSS[ui][target];
 }

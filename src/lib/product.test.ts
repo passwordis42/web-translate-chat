@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { COPY, GROUP_NAMES, OPTION_LABEL, translatedLabel } from "./i18n";
+import { COPY, GROUP_NAMES, JA_PHRASES, OPTION_LABEL, phrasesFor, translatedLabel } from "./i18n";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import {
@@ -296,6 +296,17 @@ describe("join notices", () => {
     delete legacy.kind;
     const stored = normalizeStored([legacy]);
     assert.equal(stored[0]?.kind, "text");
+  });
+});
+
+describe("Japanese line breaks", () => {
+  it("splits the Japanese copy into phrases that join back to the exact text", () => {
+    for (const [key, phrases] of Object.entries(JA_PHRASES)) {
+      assert.equal(phrases!.join(""), COPY.ja[key as keyof typeof COPY.ja]);
+    }
+    assert.deepEqual(phrasesFor("ja", "back"), ["グループ一覧", "へ戻る"]);
+    assert.equal(phrasesFor("zh", "back"), null);
+    assert.equal(phrasesFor("en", "typingOnly"), null);
   });
 });
 

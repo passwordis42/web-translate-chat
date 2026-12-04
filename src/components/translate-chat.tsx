@@ -6,7 +6,9 @@ import {
   GROUP_NAMES,
   OPTION_LABEL,
   optionSubtitle,
+  phrasesFor,
   translatedLabel,
+  type Copy,
 } from "@/lib/i18n";
 import {
   GROUPS,
@@ -70,6 +72,20 @@ function enterHeading(lang: Lang, name: string) {
 function groupName(lang: Lang, id: string) {
   const index = GROUPS.findIndex((group) => group.id === id);
   return index >= 0 ? GROUP_NAMES[lang][index] : "";
+}
+
+function Phrased({ lang, field, text }: { lang: Lang; field: keyof Copy; text: string }) {
+  const phrases = phrasesFor(lang, field);
+  if (!phrases) return <>{text}</>;
+  return (
+    <>
+      {phrases.map((phrase, index) => (
+        <span key={index} className="phrase">
+          {phrase}
+        </span>
+      ))}
+    </>
+  );
 }
 
 function initialOf(name: string) {
@@ -602,7 +618,7 @@ export default function TranslateChat() {
               <div className="thread-head">
                 <h1 className="presence">
                   <button type="button" className="back-link mobile-back" onClick={() => setScreen("list")}>
-                    {copy.back}
+                    <Phrased lang={uiLang} field="back" text={copy.back} />
                   </button>
                   <span className="presence-name">{groupName(uiLang, activeId)}</span>
                 </h1>
@@ -764,7 +780,9 @@ export default function TranslateChat() {
                     {copy.send}
                   </button>
                 </div>
-                <p className="composer-hint">{copy.typingOnly}</p>
+                <p className="composer-hint">
+                  <Phrased lang={uiLang} field="typingOnly" text={copy.typingOnly} />
+                </p>
               </form>
             </div>
           </section>
