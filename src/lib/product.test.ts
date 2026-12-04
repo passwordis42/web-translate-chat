@@ -4,6 +4,7 @@ import { COPY, GROUP_NAMES, OPTION_LABEL, translatedLabel } from "./i18n";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import {
+  APP_NAME,
   GROUPS,
   applyTranslation,
   codeMatches,
@@ -12,7 +13,9 @@ import {
   normalizeStored,
   parseModelContent,
   readCodeFromCookie,
+  shouldRequestTranslation,
   shouldShowUiLanguageModal,
+  speakerName,
   type ChatMessage,
 } from "./logic";
 
@@ -28,6 +31,7 @@ const sample: ChatMessage = {
   createdAt: 1,
   seq: null,
   delivery: "sent",
+  authorName: null,
 };
 
 describe("groups and codes", () => {
@@ -146,8 +150,9 @@ describe("relay merge", () => {
         targetLang: "zh" as const,
       },
     };
-    const once = mergeRelayMessages([sample], [remote], new Set(["m1"]));
-    const twice = mergeRelayMessages(once.messages, [remote], new Set(["m1"]));
+    const local = { ...sample, mine: false };
+    const once = mergeRelayMessages([local], [remote], new Set(), "zh");
+    const twice = mergeRelayMessages(once.messages, [remote], new Set(), "zh");
     assert.equal(twice.messages.length, 1);
     assert.equal(twice.messages[0]?.translation, "大家好");
     assert.equal(twice.messages[0]?.delivery, "sent");
@@ -156,7 +161,7 @@ describe("relay merge", () => {
 
   it("does not advance the receive cursor from a local send outside this page", () => {
     const mine: ChatMessage = { ...sample, id: "mine", seq: 90, text: "我刚发出去" };
-    const merged = mergeRelayMessages([mine], [], new Set(["mine"]));
+    const merged = mergeRelayMessages([mine], [], new Set(["mine"]), "zh");
     assert.equal(merged.cursor, null);
     assert.equal(merged.messages.length, 1);
     assert.equal(merged.messages[0]?.seq, 90);
@@ -171,7 +176,7 @@ describe("relay merge", () => {
       createdAt: "2026-12-04T12:00:02.000Z",
       translation: null,
     }));
-    const merged = mergeRelayMessages([mine], page, new Set(["mine"]));
+    const merged = mergeRelayMessages([mine], page, new Set(["mine"]), "zh");
     assert.equal(merged.cursor, 12);
     assert.equal(merged.messages.length, 3);
     assert.equal(new Set(merged.messages.map((message) => message.id)).size, 3);
@@ -185,10 +190,62 @@ describe("relay merge", () => {
       createdAt: "2026-12-04T12:00:01.000Z",
       translation: null,
     };
-    const merged = mergeRelayMessages([], [remote, remote], new Set());
+    const merged = mergeRelayMessages([], [remote, remote], new Set(), "en");
+    assert.equal(merged.messages[0]?.targetLang, "en");
+    assert.equal(merged.messages[0]?.status, "pending");
+    assert.equal(shouldRequestTranslation(merged.messages[0]!), true);
     assert.equal(merged.messages.length, 1);
     assert.equal(merged.messages[0]?.mine, false);
     assert.equal(merged.messages[0]?.text, "新消息");
+  });
+});
+
+describe("names and viewer language", () => {
+  it("translates someone else's message into the language selected on this device", () => {
+    const remote = {
+      id: "other",
+      seq: 2,
+      text: "你能看到我的对话吗",
+      createdAt: "2026-12-04T12:00:01.000Z",
+      translation: null,
+      authorName: "七U",
+    };
+    const merged = mergeRelayMessages([], [remote], new Set(), "en");
+    assert.equal(merged.messages[0]?.targetLang, "en");
+    assert.equal(merged.messages[0]?.status, "pending");
+    assert.equal(merged.messages[0]?.mine, false);
+    assert.equal(speakerName(merged.messages[0]!, "我", "群里的人"), "七U");
+    assert.equal(shouldRequestTranslation(merged.messages[0]!), true);
+  });
+
+  it("does not translate the sender's own message on this device", () => {
+    const remote = {
+      id: "mine",
+      seq: 3,
+      text: "你是谁啊",
+      createdAt: "2026-12-04T12:00:00.000Z",
+      translation: {
+        status: "ok" as const,
+        text: "Who are you?",
+        sourceLang: "zh" as const,
+        sameLanguage: false,
+        targetLang: "en" as const,
+      },
+      authorName: "七U",
+    };
+    const merged = mergeRelayMessages([], [remote], new Set(["mine"]), "en");
+    assert.equal(merged.messages[0]?.mine, true);
+    assert.equal(merged.messages[0]?.translation, null);
+    assert.equal(shouldRequestTranslation(merged.messages[0]!), false);
+    assert.equal(speakerName({ mine: true, authorName: null }, "我", "群里的人"), "我");
+    assert.equal(speakerName({ mine: false, authorName: null }, "我", "群里的人"), "群里的人");
+  });
+
+  it("uses the same page name in every interface language", () => {
+    assert.equal(APP_NAME, "kai和chiyu 的专属翻译器");
+    assert.equal(COPY.zh.appName, APP_NAME);
+    assert.equal(COPY.ja.appName, APP_NAME);
+    assert.equal(COPY.en.appName, APP_NAME);
   });
 });
 

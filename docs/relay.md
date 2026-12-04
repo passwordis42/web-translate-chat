@@ -30,7 +30,7 @@
 
 在该环境的 PostgreSQL 执行 `cloudfunctions/web-translate-chat/migrations/001_messages.sql`。
 
-- `chat_messages` 保存原文。客户端消息 ID 唯一，重复提交同一 ID 且正文相同则返回原记录。
+- `chat_messages` 保存原文和发送者名称。客户端消息 ID 唯一，重复提交同一 ID 且正文相同则返回原记录。名称列在 `migrations/002_sender_name.sql`，线上还没执行时，别人的设备看不到名称。
 - `chat_translations` 按消息 ID 和译文语言各存一条。失败也留下记录，原文不删。
 - 云函数在收发时删除超过约 24 小时的行。没有已读标记，有人看过也不因此删除。
 - 两张表打开了行级安全，没有给匿名或登录用户策略。浏览器不要直接访问表。云函数需要表所有者或具备 BYPASSRLS 的连接。如果函数自己被行级安全挡住，只给函数使用的角色授权。

@@ -9,6 +9,7 @@ import {
 
 const UI_KEY = "wtc_ui_lang";
 const TR_KEY = "wtc_tr_lang";
+const NAME_KEY = "wtc_display_name";
 
 export function historyKey(groupId: string): string {
   return `wtc_history_${groupId}`;
@@ -46,6 +47,19 @@ export function readTrLang(): Lang | null {
 
 export function saveTrLang(lang: Lang) {
   localStorage.setItem(TR_KEY, lang);
+}
+
+export function readDisplayName(): string | null {
+  try {
+    const value = localStorage.getItem(NAME_KEY)?.trim();
+    return value ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveDisplayName(name: string) {
+  localStorage.setItem(NAME_KEY, name.trim());
 }
 
 export function loadMessages(groupId: string): ChatMessage[] {

@@ -3,7 +3,7 @@ import type { Route } from "@playwright/test";
 export const RELAY_GLOB =
   "https://yishengstudio-001-d7d9opfc0d2452-1511649837.ap-shanghai.app.tcloudbase.com/**";
 
-type Row = { seq: number; id: string; groupCode: string; text: string; createdAt: string };
+type Row = { seq: number; id: string; groupCode: string; text: string; createdAt: string; authorName: string | null };
 type Translation = {
   status: "ok" | "failed";
   text: string | null;
@@ -24,6 +24,7 @@ export function createRelay() {
       seq: row.seq,
       text: row.text,
       createdAt: row.createdAt,
+      authorName: row.authorName,
       translation: targetLang ? (translations.get(`${row.id}:${targetLang}`) ?? null) : null,
     };
   }
@@ -54,7 +55,13 @@ export function createRelay() {
       await json(200, { ok: true, messages });
       return;
     }
-    const body = request.postDataJSON() as { id?: string; groupCode?: string; text?: string; targetLang?: string };
+    const body = request.postDataJSON() as {
+      id?: string;
+      groupCode?: string;
+      text?: string;
+      targetLang?: string;
+      authorName?: string;
+    };
     if (request.method() === "POST" && path === "/messages") {
       if (body.text === "DROP" && !rows.some((row) => row.id === body.id)) {
         const seen = attempts.get(`drop:${body.id}`) ?? 0;
@@ -80,6 +87,7 @@ export function createRelay() {
         groupCode: String(body.groupCode),
         text: String(body.text),
         createdAt: new Date().toISOString(),
+        authorName: typeof body.authorName === "string" && body.authorName.trim() ? body.authorName.trim() : null,
       };
       rows.push(row);
       await json(200, { ok: true, duplicate: false, message: message(row, null) });

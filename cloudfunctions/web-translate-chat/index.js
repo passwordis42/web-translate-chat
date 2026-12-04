@@ -4,6 +4,7 @@ const cloudbase = require("@cloudbase/node-sdk");
 const {
   decideSend,
   normalizeId,
+  normalizeName,
   normalizeText,
   parseModelContent,
   retentionCutoff,
@@ -74,6 +75,7 @@ function toMessage(row, translation) {
     seq: Number(row.seq),
     text: row.body,
     createdAt: row.created_at,
+    authorName: row.sender_name || null,
     translation: translation
       ? {
           status: translation.status,
@@ -147,7 +149,7 @@ async function handlePoll(res, url) {
   await purgeExpired(db);
   const { data, error } = await db
     .from("chat_messages")
-    .select("seq,id,group_code,body,created_at")
+    .select("seq,id,group_code,body,sender_name,created_at")
     .eq("group_code", groupCode)
     .gt("seq", after)
     .order("seq", { ascending: true })
@@ -169,6 +171,7 @@ async function handleSend(res, body) {
   const groupCode = body.groupCode;
   const id = normalizeId(body.id);
   const text = normalizeText(body.text);
+  const authorName = normalizeName(body.authorName);
   if (!validateGroupCode(groupCode) || !id || !text) {
     sendJson(res, 400, { ok: false, error: "bad_message" });
     return;
@@ -177,7 +180,7 @@ async function handleSend(res, body) {
   await purgeExpired(db);
   const { data: existingRows, error: existingError } = await db
     .from("chat_messages")
-    .select("seq,id,group_code,body,created_at")
+    .select("seq,id,group_code,body,sender_name,created_at")
     .eq("id", id)
     .limit(1);
   if (existingError) throw existingError;
@@ -193,8 +196,8 @@ async function handleSend(res, body) {
   }
   const { data: inserted, error: insertError } = await db
     .from("chat_messages")
-    .insert({ id, group_code: groupCode, body: text })
-    .select("seq,id,group_code,body,created_at");
+    .insert({ id, group_code: groupCode, body: text, sender_name: authorName })
+    .select("seq,id,group_code,body,sender_name,created_at");
   if (insertError) throw insertError;
   const row = inserted && inserted[0];
   if (!row) throw new Error("insert_empty");
@@ -250,7 +253,7 @@ async function handleTranslate(res, body) {
   const db = database();
   const { data: rows, error } = await db
     .from("chat_messages")
-    .select("seq,id,group_code,body,created_at")
+    .select("seq,id,group_code,body,sender_name,created_at")
     .eq("id", id)
     .eq("group_code", groupCode)
     .limit(1);

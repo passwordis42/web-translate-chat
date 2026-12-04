@@ -16,6 +16,7 @@ test.beforeEach(async ({ page }) => {
 
 test("language gate, codes, layout, failure, and local history", async ({ page }) => {
   await page.goto(home);
+  await expect(page).toHaveTitle("kai和chiyu 的专属翻译器");
   await expect(page.getByTestId("ui-lang-title")).toBeVisible();
   const title = await page.getByTestId("ui-lang-title").innerText();
   expect(title).toContain("网页界面语言");
@@ -30,6 +31,7 @@ test("language gate, codes, layout, failure, and local history", async ({ page }
   await page.screenshot({ path: `${shots}/modal-desktop.png` });
 
   await page.getByTestId("ui-lang-options").getByRole("button", { name: "English" }).click();
+  await expect(page).toHaveTitle("kai和chiyu 的专属翻译器");
   await expect(page.getByRole("heading", { name: "Choose a group to enter" })).toBeVisible();
   await expect(page.getByTestId("ui-confirm")).toHaveText("OK");
   await page.screenshot({ path: `${shots}/list-english.png` });
@@ -64,6 +66,11 @@ test("language gate, codes, layout, failure, and local history", async ({ page }
   expect(trText).not.toContain("Interface language");
   await page.screenshot({ path: `${shots}/tr-modal.png` });
   await page.getByTestId("tr-confirm").click();
+  await expect(page.getByTestId("name-title")).toBeVisible();
+  await page.getByTestId("name-confirm").click();
+  await expect(page.getByText("请先填一个名字")).toBeVisible();
+  await page.getByTestId("name-input").fill("七U");
+  await page.getByTestId("name-confirm").click();
 
   await expect(page.getByTestId("empty")).toBeVisible();
   await page.screenshot({ path: `${shots}/empty.png` });
@@ -73,41 +80,24 @@ test("language gate, codes, layout, failure, and local history", async ({ page }
 
   await page.getByTestId("draft").fill("Hello");
   await page.getByTestId("draft").press("Enter");
-  await expect(page.getByText("译好了")).toBeVisible();
   const bubble = page.getByTestId("bubble").first();
-  const original = await bubble.getByTestId("original").boundingBox();
-  const translation = await bubble.getByTestId("translation").boundingBox();
-  expect(original && translation && original.y < translation.y).toBeTruthy();
+  await expect(bubble.getByText("七U")).toBeVisible();
+  await expect(bubble.getByText("已发送")).toBeVisible();
+  await expect(bubble.getByTestId("translation")).toHaveCount(0);
+  await expect(bubble.getByText("译好了")).toHaveCount(0);
   await page.screenshot({ path: `${shots}/chat-ok.png` });
-
-  await page.getByTestId("draft").fill("SAME");
-  await page.getByTestId("draft").press("Enter");
-  await expect(page.getByText("与原文同语言")).toBeVisible();
-
-  await page.getByTestId("draft").fill("FAIL");
-  await page.getByTestId("draft").press("Enter");
-  const failed = page.getByTestId("bubble").filter({ hasText: "FAIL" });
-  await expect(failed.getByText("译文失败")).toBeVisible();
-  await expect(failed.getByTestId("original")).toContainText("FAIL");
-  await failed.getByRole("button", { name: "重试" }).click();
-  await expect(failed.getByText("译好了")).toBeVisible();
-  await expect(page.getByTestId("bubble").filter({ hasText: "FAIL" })).toHaveCount(1);
-  const failOriginal = await failed.getByTestId("original").boundingBox();
-  const failTranslation = await failed.getByTestId("translation").boundingBox();
-  expect(failOriginal && failTranslation && failOriginal.y < failTranslation.y).toBeTruthy();
-  await page.screenshot({ path: `${shots}/chat-fail.png` });
 
   await page.reload();
   await expect(page.getByTestId("ui-lang-title")).toBeVisible();
   await expect(page.getByTestId("tr-lang-title")).toHaveCount(0);
   await expect(page.getByTestId("digit-0")).toHaveCount(0);
   await page.getByTestId("ui-confirm").click();
+  await expect(page.getByTestId("name-title")).toBeVisible();
+  await page.getByTestId("name-confirm").click();
   await expect(page.getByTestId("tr-lang-title")).toHaveCount(0);
   await expect(page.getByTestId("screen-chat")).toBeVisible();
   await expect(page.getByText("Hello")).toBeVisible();
-  await expect(page.getByText("译好了").first()).toBeVisible();
-  await expect(page.getByTestId("bubble").filter({ hasText: "FAIL" })).toHaveCount(1);
-  await expect(page.getByTestId("bubble").filter({ hasText: "FAIL" }).getByText("译好了")).toBeVisible();
+  await expect(page.getByTestId("bubble").first().getByTestId("translation")).toHaveCount(0);
   await expect(page.getByTestId("digit-0")).toHaveCount(0);
 });
 
@@ -134,6 +124,8 @@ test("a failed send retries with the same id and stays one bubble", async ({ pag
   await page.getByTestId("digit-1").fill("1");
   await page.getByTestId("enter-group").click();
   await page.getByTestId("tr-confirm").click();
+  await page.getByTestId("name-input").fill("七U");
+  await page.getByTestId("name-confirm").click();
   await page.getByTestId("draft").fill("DROP");
   await page.getByTestId("draft").press("Enter");
   await expect(page.getByText("没发出去")).toBeVisible();

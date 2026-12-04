@@ -18,6 +18,13 @@ function normalizeId(id) {
   return trimmed;
 }
 
+function normalizeName(name) {
+  if (typeof name !== "string") return null;
+  const trimmed = name.trim();
+  if (!trimmed || trimmed.length > 40) return null;
+  return trimmed;
+}
+
 function normalizeText(text) {
   if (typeof text !== "string") return null;
   const trimmed = text.trim();
@@ -76,6 +83,7 @@ module.exports = {
   validateGroupCode,
   validateLang,
   normalizeId,
+  normalizeName,
   normalizeText,
   decideSend,
   retentionCutoff,

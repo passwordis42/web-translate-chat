@@ -3,6 +3,7 @@ const { describe, it } = require("node:test");
 const {
   decideSend,
   normalizeId,
+  normalizeName,
   normalizeText,
   parseModelContent,
   retentionCutoff,
@@ -44,6 +45,8 @@ describe("relay rules", () => {
     assert.equal(normalizeId("abc_def-12"), "abc_def-12");
     assert.equal(normalizeId("short"), null);
     assert.equal(normalizeText("  hi  "), "hi");
+    assert.equal(normalizeName("  七U  "), "七U");
+    assert.equal(normalizeName("   "), null);
     assert.equal(normalizeText("   "), null);
     assert.equal(routePath("/web-translate-chat/messages"), "/messages");
     assert.equal(routePath("/messages"), "/messages");

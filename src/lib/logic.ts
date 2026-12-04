@@ -32,6 +32,8 @@ export type ChatMessage = {
   seq: number | null;
   /** 已发送只在数据库确认写入之后。 */
   delivery: Delivery;
+  /** 发送者自己填的显示名称。旧消息没有。 */
+  authorName: string | null;
 };
 
 export type RemoteTranslation = {
@@ -48,7 +50,41 @@ export type RemoteMessage = {
   text: string;
   createdAt: string;
   translation: RemoteTranslation | null;
+  authorName?: string | null;
 };
+
+export const APP_NAME = "kai和chiyu 的专属翻译器";
+
+export function shouldRequestTranslation(message: Pick<ChatMessage, "mine" | "delivery" | "status">): boolean {
+  return !message.mine && message.delivery === "sent" && message.status === "pending";
+}
+
+export function speakerName(
+  message: Pick<ChatMessage, "mine" | "authorName">,
+  me: string,
+  other: string,
+): string {
+  const name = message.authorName?.trim();
+  if (name) return name;
+  return message.mine ? me : other;
+}
+
+export function messagesForViewerLanguage(messages: ChatMessage[], lang: Lang): ChatMessage[] {
+  return messages.map((message) => {
+    if (message.mine) {
+      if (!message.translation && message.status !== "pending") return message;
+      return { ...message, translation: null, status: "ok", sameLanguage: false };
+    }
+    if (message.targetLang === lang) return message;
+    return {
+      ...message,
+      targetLang: lang,
+      status: "pending",
+      translation: null,
+      sameLanguage: false,
+    };
+  });
+}
 
 export function groupById(id: string) {
   return GROUPS.find((group) => group.id === id) ?? null;
@@ -169,7 +205,8 @@ function finishStored(message: ChatMessage): ChatMessage {
       ? message.delivery
       : "sent";
   const seq = typeof message.seq === "number" ? message.seq : null;
-  const next: ChatMessage = { ...message, delivery, seq };
+  const authorName = typeof message.authorName === "string" && message.authorName.trim() ? message.authorName.trim() : null;
+  const next: ChatMessage = { ...message, delivery, seq, authorName };
   if (next.delivery === "sending") {
     return { ...next, delivery: "send_failed" };
   }
@@ -185,27 +222,44 @@ export function normalizeStored(data: unknown): ChatMessage[] {
   return data.filter(isMessage).map((message) => finishStored(message));
 }
 
-function applyRemoteTranslation(message: ChatMessage, remote: RemoteMessage): ChatMessage {
-  if (!remote.translation) {
-    if (message.status === "pending") return message;
-    return message;
-  }
-  if (remote.translation.status === "ok" && remote.translation.text) {
+function viewedTranslation(item: RemoteMessage, viewerLang: Lang, mine: boolean): Pick<
+  ChatMessage,
+  "targetLang" | "status" | "translation" | "sourceLang" | "sameLanguage"
+> {
+  if (mine) {
     return {
-      ...message,
+      targetLang: viewerLang,
       status: "ok",
-      translation: remote.translation.text,
-      sourceLang: remote.translation.sourceLang,
-      sameLanguage: remote.translation.sameLanguage,
-      targetLang: remote.translation.targetLang,
+      translation: null,
+      sourceLang: "unknown",
+      sameLanguage: false,
+    };
+  }
+  const translation = item.translation;
+  if (translation && translation.targetLang === viewerLang && translation.status === "ok" && translation.text) {
+    return {
+      targetLang: viewerLang,
+      status: "ok",
+      translation: translation.text,
+      sourceLang: translation.sourceLang,
+      sameLanguage: translation.sameLanguage,
+    };
+  }
+  if (translation && translation.targetLang === viewerLang && translation.status === "failed") {
+    return {
+      targetLang: viewerLang,
+      status: "failed",
+      translation: null,
+      sourceLang: translation.sourceLang,
+      sameLanguage: false,
     };
   }
   return {
-    ...message,
-    status: "failed",
+    targetLang: viewerLang,
+    status: "pending",
     translation: null,
+    sourceLang: "unknown",
     sameLanguage: false,
-    targetLang: remote.translation.targetLang,
   };
 }
 
@@ -213,36 +267,38 @@ export function mergeRelayMessages(
   local: ChatMessage[],
   remote: RemoteMessage[],
   ownIds: ReadonlySet<string>,
+  viewerLang: Lang,
 ): { messages: ChatMessage[]; cursor: number | null } {
   const byId = new Map(local.map((message) => [message.id, message]));
   for (const item of remote) {
     const createdAt = Date.parse(item.createdAt);
     const current = byId.get(item.id);
+    const mine = ownIds.has(item.id) || Boolean(current?.mine);
+    const viewed = viewedTranslation(item, viewerLang, mine);
+    const authorName = item.authorName?.trim() || current?.authorName || null;
     if (!current) {
-      const created: ChatMessage = {
+      byId.set(item.id, {
         id: item.id,
-        mine: ownIds.has(item.id),
+        mine,
         text: item.text,
-        sourceLang: item.translation?.sourceLang ?? "unknown",
-        translation: null,
-        targetLang: item.translation?.targetLang ?? "zh",
-        status: "pending",
-        sameLanguage: false,
         createdAt: Number.isNaN(createdAt) ? Date.now() : createdAt,
         seq: item.seq,
         delivery: "sent",
-      };
-      byId.set(item.id, applyRemoteTranslation(created, item));
+        authorName,
+        ...viewed,
+      });
       continue;
     }
-    const updated: ChatMessage = {
+    byId.set(item.id, {
       ...current,
+      mine: current.mine || mine,
       text: item.text,
       seq: item.seq,
       delivery: "sent",
       createdAt: Number.isNaN(createdAt) ? current.createdAt : createdAt,
-    };
-    byId.set(item.id, applyRemoteTranslation(updated, item));
+      authorName,
+      ...viewed,
+    });
   }
   const messages = [...byId.values()].sort((a, b) => {
     if (a.seq != null && b.seq != null && a.seq !== b.seq) return a.seq - b.seq;

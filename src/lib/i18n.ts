@@ -1,4 +1,4 @@
-import type { Lang } from "./logic";
+import { APP_NAME, type Lang } from "./logic";
 
 export const OPTION_LABEL: Record<Lang, string> = {
   zh: "中文",
@@ -72,10 +72,15 @@ export type Copy = {
   localOnly: string;
   emptyTitle: string;
   emptyBody: string;
+  nameTitle: string;
+  nameLead: string;
+  nameLabel: string;
+  namePlaceholder: string;
+  nameEmpty: string;
 };
 
 const zh: Copy = {
-  appName: "网页翻译聊天",
+  appName: APP_NAME,
   uiLangPrefix: "界面语言：",
   pickTitle: "选一个群进去聊天",
   pickLead: "每个群有一个群组码，知道码就能进。群已预先放好，不能自己新建。",
@@ -121,11 +126,16 @@ const zh: Copy = {
   typingOnly: "只支持打字。空白内容不会发出。",
   localOnly: "记录只留在本浏览器",
   emptyTitle: "这个群还没有消息",
-  emptyBody: "发第一条吧。每条消息会显示原文，下面是你选的译文语言。记录只留在这台设备的浏览器里。",
+  emptyBody: "发第一条吧。别人的消息会显示原文，下面是你选的译文。记录只留在这台设备的浏览器里。",
+  nameTitle: "先设定你的名字",
+  nameLead: "别人看到你的消息时会显示这个名字，才知道是谁在说话。",
+  nameLabel: "显示名称",
+  namePlaceholder: "例如七U",
+  nameEmpty: "请先填一个名字。",
 };
 
 const ja: Copy = {
-  appName: "ウェブ翻訳チャット",
+  appName: APP_NAME,
   uiLangPrefix: "表示言語：",
   pickTitle: "入るグループを選ぶ",
   pickLead: "グループごとにコードがあります。コードが分かれば入れます。グループは先に用意してあり、自分では作れません。",
@@ -171,11 +181,16 @@ const ja: Copy = {
   typingOnly: "文字だけ送れます。空白は送信されません。",
   localOnly: "記録はこのブラウザだけ",
   emptyTitle: "このグループにはまだメッセージがありません",
-  emptyBody: "最初の一言を送ってください。各メッセージは原文が上、選んだ訳文言語が下です。記録はこのブラウザだけに残ります。",
+  emptyBody: "最初の一言を送ってください。相手のメッセージは原文が上、選んだ訳文が下です。記録はこのブラウザだけに残ります。",
+  nameTitle: "先に名前を決める",
+  nameLead: "相手には、メッセージの上にこの名前が表示されます。",
+  nameLabel: "表示名",
+  namePlaceholder: "たとえば七U",
+  nameEmpty: "先に名前を入力してください。",
 };
 
 const en: Copy = {
-  appName: "Web Translate Chat",
+  appName: APP_NAME,
   uiLangPrefix: "Interface language: ",
   pickTitle: "Choose a group to enter",
   pickLead: "Each group has a code. If you know the code, you can enter. The groups are already set up. You cannot create one.",
@@ -221,7 +236,12 @@ const en: Copy = {
   typingOnly: "Typing only. Blank messages are not sent.",
   localOnly: "History stays in this browser",
   emptyTitle: "This group has no messages yet",
-  emptyBody: "Send the first one. Each message shows the original on top and your chosen translation language below. History stays in this browser.",
+  emptyBody: "Send the first one. Other people's messages show the original on top and your chosen translation below. History stays in this browser.",
+  nameTitle: "Choose your name first",
+  nameLead: "Other people see this name on your messages, so they know who is speaking.",
+  nameLabel: "Display name",
+  namePlaceholder: "For example, 七U",
+  nameEmpty: "Enter a name first.",
 };
 
 export const COPY: Record<Lang, Copy> = { zh, ja, en };

@@ -31,21 +31,28 @@ function asMessage(value: unknown): RemoteMessage | null {
   const row = value as Partial<RemoteMessage> & { translation?: RemoteMessage["translation"] };
   if (typeof row.id !== "string" || typeof row.seq !== "number" || typeof row.text !== "string") return null;
   if (typeof row.createdAt !== "string") return null;
+  const authorName = typeof row.authorName === "string" && row.authorName.trim() ? row.authorName.trim() : null;
   return {
     id: row.id,
     seq: row.seq,
     text: row.text,
     createdAt: row.createdAt,
     translation: row.translation ?? null,
+    authorName,
   };
 }
 
-export async function postMessage(groupCode: string, id: string, text: string): Promise<SendResult> {
+export async function postMessage(
+  groupCode: string,
+  id: string,
+  text: string,
+  authorName: string | null,
+): Promise<SendResult> {
   try {
     const response = await fetch(`${RELAY_BASE}/messages`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ groupCode, id, text }),
+      body: JSON.stringify({ groupCode, id, text, authorName }),
     });
     if (!response.ok) return { ok: false };
     const data = (await readJson(response)) as { message?: unknown; duplicate?: boolean } | null;

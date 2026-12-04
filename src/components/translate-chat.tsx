@@ -17,7 +17,10 @@ import {
   groupById,
   isBlank,
   mergeRelayMessages,
+  messagesForViewerLanguage,
+  shouldRequestTranslation,
   shouldShowUiLanguageModal,
+  speakerName,
   type ChatMessage,
   type Lang,
 } from "@/lib/logic";
@@ -27,11 +30,13 @@ import {
   clearGroupCookie,
   loadMessages,
   readCursor,
+  readDisplayName,
   readGroupCookie,
   readOwnIds,
   readTrLang,
   readUiLang,
   saveCursor,
+  saveDisplayName,
   saveMessages,
   saveTrLang,
   saveUiLang,
@@ -84,8 +89,8 @@ function dayLabel(stamp: number, lang: Lang, today: string) {
   });
 }
 
-function useDialogFocus(open: boolean) {
-  const ref = useRef<HTMLDivElement>(null);
+function useDialogFocus<T extends HTMLElement>(open: boolean) {
+  const ref = useRef<T>(null);
   useEffect(() => {
     if (!open) return;
     const root = ref.current;
@@ -131,14 +136,20 @@ export default function TranslateChat() {
   const [codeError, setCodeError] = useState("");
   const [byGroup, setByGroup] = useState<Record<string, ChatMessage[]>>({});
   const [draft, setDraft] = useState("");
+  const [displayName, setDisplayName] = useState<string | null>(null);
+  const [nameDraft, setNameDraft] = useState("");
+  const [nameOpen, setNameOpen] = useState(false);
+  const [nameError, setNameError] = useState("");
   const gatePassed = useRef(false);
+  const nameConfirmed = useRef(false);
   const secondDigit = useRef<HTMLInputElement>(null);
   const composing = useRef(false);
   const scroller = useRef<HTMLDivElement>(null);
   const messagesRef = useRef<ChatMessage[]>([]);
   const inflight = useRef(new Set<string>());
-  const uiDialog = useDialogFocus(uiOpen);
-  const trDialog = useDialogFocus(trOpen);
+  const uiDialog = useDialogFocus<HTMLDivElement>(uiOpen);
+  const trDialog = useDialogFocus<HTMLDivElement>(trOpen);
+  const nameDialog = useDialogFocus<HTMLFormElement>(nameOpen);
 
   useEffect(() => {
     const savedUi = readUiLang();
@@ -173,14 +184,14 @@ export default function TranslateChat() {
   }, [messages, screen, trOpen]);
 
   const pendingKey = messages
-    .filter((message) => message.delivery === "sent" && message.status === "pending")
+    .filter((message) => shouldRequestTranslation(message) && message.targetLang === trLang)
     .map((message) => `${message.id}:${message.targetLang}`)
     .join(",");
 
   useEffect(() => {
     if (screen !== "chat" || !activeId || !trLang || !pendingKey) return;
     for (const message of messagesRef.current) {
-      if (message.delivery === "sent" && message.status === "pending" && message.targetLang === trLang) {
+      if (shouldRequestTranslation(message) && message.targetLang === trLang) {
         void runTranslate(activeId, message);
       }
     }
@@ -210,7 +221,7 @@ export default function TranslateChat() {
       if (stopped || !page.ok || page.messages.length === 0) return;
       const own = new Set(readOwnIds(currentGroup.id));
       setByGroup((prev) => {
-        const merged = mergeRelayMessages(prev[currentGroup.id] ?? [], page.messages, own);
+        const merged = mergeRelayMessages(prev[currentGroup.id] ?? [], page.messages, own, targetLang);
         saveMessages(currentGroup.id, merged.messages);
         if (merged.cursor != null) {
           const known = readCursor(currentGroup.id);
@@ -254,21 +265,57 @@ export default function TranslateChat() {
     if (group) enterGroup(group.id, !readTrLang());
   }
 
+  function openNameStep() {
+    setNameDraft(readDisplayName() ?? "");
+    setNameError("");
+    setNameOpen(true);
+  }
+
+  function retargetChat(groupId: string, lang: Lang) {
+    setByGroup((prev) => {
+      const list = messagesForViewerLanguage(prev[groupId] ?? [], lang);
+      saveMessages(groupId, list);
+      return { ...prev, [groupId]: list };
+    });
+  }
+
   function enterGroup(id: string, askTr: boolean) {
+    nameConfirmed.current = false;
     setActiveId(id);
     setCodeFor(null);
     setScreen("chat");
     setByGroup((prev) => ({ ...prev, [id]: prev[id] ?? loadMessages(id) }));
     if (askTr) {
       setDraftTr(readTrLang() ?? "zh");
+      setNameOpen(false);
       setTrOpen(true);
+      return;
     }
+    const lang = readTrLang();
+    if (lang) retargetChat(id, lang);
+    openNameStep();
   }
 
   function confirmTr() {
-    setTrLang(draftTr);
-    saveTrLang(draftTr);
+    const next = draftTr;
+    setTrLang(next);
+    saveTrLang(next);
     setTrOpen(false);
+    if (activeId) retargetChat(activeId, next);
+    if (!nameConfirmed.current) openNameStep();
+  }
+
+  function confirmName() {
+    if (isBlank(nameDraft)) {
+      setNameError(COPY[uiLang].nameEmpty);
+      return;
+    }
+    const name = nameDraft.trim();
+    saveDisplayName(name);
+    setDisplayName(name);
+    nameConfirmed.current = true;
+    setNameError("");
+    setNameOpen(false);
   }
 
   function openCode(id: string) {
@@ -308,7 +355,7 @@ export default function TranslateChat() {
 
   async function runTranslate(groupId: string, message: ChatMessage) {
     const group = groupById(groupId);
-    if (!group || message.delivery !== "sent") return;
+    if (!group || message.mine || message.delivery !== "sent") return;
     const key = `${message.id}:${message.targetLang}`;
     if (inflight.current.has(key)) return;
     inflight.current.add(key);
@@ -334,7 +381,7 @@ export default function TranslateChat() {
   async function deliver(groupId: string, message: ChatMessage) {
     const group = groupById(groupId);
     if (!group) return;
-    const sent = await postMessage(group.code, message.id, message.text);
+    const sent = await postMessage(group.code, message.id, message.text, message.authorName);
     if (!sent.ok) {
       updateMessage(groupId, message.id, { ...message, delivery: "send_failed" });
       return;
@@ -344,13 +391,15 @@ export default function TranslateChat() {
       delivery: "sent",
       seq: sent.seq,
       createdAt: Number.isNaN(Date.parse(sent.createdAt)) ? message.createdAt : Date.parse(sent.createdAt),
-      status: "pending",
+      status: "ok",
+      translation: null,
+      sameLanguage: false,
     };
     updateMessage(groupId, message.id, saved);
   }
 
   function send() {
-    if (!activeId || !trLang || isBlank(draft) || composing.current) return;
+    if (!activeId || !trLang || !displayName || isBlank(draft) || composing.current) return;
     const message: ChatMessage = {
       id: crypto.randomUUID(),
       mine: true,
@@ -358,11 +407,12 @@ export default function TranslateChat() {
       sourceLang: "unknown",
       translation: null,
       targetLang: trLang,
-      status: "pending",
+      status: "ok",
       sameLanguage: false,
       createdAt: Date.now(),
       seq: null,
       delivery: "sending",
+      authorName: displayName,
     };
     addOwnId(activeId, message.id);
     setByGroup((prev) => {
@@ -376,6 +426,7 @@ export default function TranslateChat() {
 
   function retry(message: ChatMessage) {
     if (!activeId || !trLang) return;
+    if (message.mine && message.delivery === "sent") return;
     if (message.delivery !== "sent") {
       const pending: ChatMessage = { ...message, delivery: "sending" };
       updateMessage(activeId, message.id, pending);
@@ -499,7 +550,7 @@ export default function TranslateChat() {
                         ) : null}
                         <article className={message.mine ? "msg mine" : "msg"} data-testid="bubble">
                           <div className="msg-meta">
-                            <strong>{message.mine ? copy.me : copy.other}</strong>
+                            <strong>{speakerName(message, copy.me, copy.other)}</strong>
                             <time dateTime={new Date(message.createdAt).toISOString()}>
                               {clock(message.createdAt, uiLang)}
                             </time>
@@ -526,7 +577,7 @@ export default function TranslateChat() {
                                 </button>
                               ) : null}
                             </div>
-                            {message.delivery === "sent" ? (
+                            {!message.mine && message.delivery === "sent" ? (
                             <div
                               className={
                                 message.status === "failed"
@@ -777,6 +828,51 @@ export default function TranslateChat() {
               {copy.confirm}
             </button>
           </div>
+        </div>
+      ) : null}
+
+      {nameOpen ? (
+        <div className="overlay">
+          <form
+            className="modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="name-title"
+            ref={nameDialog}
+            onSubmit={(event) => {
+              event.preventDefault();
+              confirmName();
+            }}
+          >
+            <h2 id="name-title" className="modal-heading" data-testid="name-title">
+              {copy.nameTitle}
+            </h2>
+            <p className="modal-lead">{copy.nameLead}</p>
+            <label className="code-label" htmlFor="display-name">
+              {copy.nameLabel}
+            </label>
+            <input
+              id="display-name"
+              className="draft name-field"
+              data-testid="name-input"
+              value={nameDraft}
+              placeholder={copy.namePlaceholder}
+              maxLength={40}
+              autoComplete="nickname"
+              onChange={(event) => {
+                setNameDraft(event.target.value);
+                setNameError("");
+              }}
+            />
+            {nameError ? (
+              <p className="code-error" role="alert">
+                {nameError}
+              </p>
+            ) : null}
+            <button type="submit" className="confirm name-confirm" data-testid="name-confirm">
+              {copy.confirm}
+            </button>
+          </form>
         </div>
       ) : null}
     </div>
