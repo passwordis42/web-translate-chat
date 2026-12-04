@@ -5,6 +5,7 @@ const {
   GROUP_CODES,
   announcesJoin,
   clearEpochOf,
+  clearedAtOf,
   decideJoin,
   decideSend,
   normalizeId,
@@ -154,23 +155,27 @@ async function currentSeq(db, groupCode) {
   return data && data[0] ? Number(data[0].seq) : 0;
 }
 
-async function readClearEpoch(db) {
-  const { data, error } = await db.from("chat_clears").select("id").order("id", { ascending: false }).limit(1);
+async function readClearState(db) {
+  const { data, error } = await db
+    .from("chat_clears")
+    .select("id,cleared_at")
+    .order("id", { ascending: false })
+    .limit(1);
   if (error) throw error;
-  return clearEpochOf(data);
+  return { clearEpoch: clearEpochOf(data), clearedAt: clearedAtOf(data) };
 }
 
-/** 还没执行清空迁移时，收发照常，只是不带清空次数。 */
-async function clearEpochOrNull(db) {
+/** 还没执行清空迁移时，收发照常，只是不带清空次数和清空时间。 */
+async function clearStateOrNull(db) {
   try {
-    return await readClearEpoch(db);
+    return await readClearState(db);
   } catch {
     return null;
   }
 }
 
-function withClearEpoch(data, clearEpoch) {
-  return clearEpoch == null ? data : { ...data, clearEpoch };
+function withClearState(data, clearState) {
+  return clearState == null ? data : { ...data, clearEpoch: clearState.clearEpoch, clearedAt: clearState.clearedAt };
 }
 
 async function loadTranslations(db, ids, targetLang) {
@@ -192,7 +197,7 @@ async function handleCursor(res, groupCode) {
   const db = database();
   await purgeExpired(db);
   const seq = await currentSeq(db, groupCode);
-  sendJson(res, 200, withClearEpoch({ ok: true, seq }, await clearEpochOrNull(db)));
+  sendJson(res, 200, withClearState({ ok: true, seq }, await clearStateOrNull(db)));
 }
 
 async function handlePoll(res, url) {
@@ -223,17 +228,17 @@ async function handlePoll(res, url) {
     targetLang,
   );
   const members = await loadMembers(db, groupCode, memberId);
-  const clearEpoch = await clearEpochOrNull(db);
+  const clearState = await clearStateOrNull(db);
   sendJson(
     res,
     200,
-    withClearEpoch(
+    withClearState(
       {
         ok: true,
         messages: rows.map((row) => toMessage(row, translations.get(row.id) || null)),
         members,
       },
-      clearEpoch,
+      clearState,
     ),
   );
 }
@@ -360,7 +365,7 @@ async function handleAdminClear(res, body) {
     return;
   }
   const db = database();
-  await readClearEpoch(db);
+  await readClearState(db);
   const groups = [...GROUP_CODES];
   const { error: translationError } = await db.from("chat_translations").delete().neq("message_id", "");
   if (translationError) throw translationError;
@@ -371,9 +376,9 @@ async function handleAdminClear(res, body) {
   const { data: inserted, error: clearError } = await db
     .from("chat_clears")
     .insert({ cleared_at: new Date().toISOString() })
-    .select("id");
+    .select("id,cleared_at");
   if (clearError) throw clearError;
-  sendJson(res, 200, { ok: true, clearEpoch: clearEpochOf(inserted) });
+  sendJson(res, 200, { ok: true, clearEpoch: clearEpochOf(inserted), clearedAt: clearedAtOf(inserted) });
 }
 
 async function callQwen(text, targetLang) {

@@ -3,6 +3,7 @@ const { describe, it } = require("node:test");
 const {
   announcesJoin,
   clearEpochOf,
+  clearedAtOf,
   decideJoin,
   decideSend,
   normalizeId,
@@ -79,5 +80,12 @@ describe("relay rules", () => {
     assert.equal(clearEpochOf([]), 0);
     assert.equal(clearEpochOf(null), 0);
     assert.equal(clearEpochOf([{ id: "7" }]), 7);
+  });
+
+  it("reads the latest clear time, null before any clear", () => {
+    assert.equal(clearedAtOf([]), null);
+    assert.equal(clearedAtOf(null), null);
+    assert.equal(clearedAtOf([{ id: 3, cleared_at: null }]), null);
+    assert.equal(clearedAtOf([{ id: 3, cleared_at: "2026-12-05T06:40:00+08:00" }]), "2026-12-04T22:40:00.000Z");
   });
 });

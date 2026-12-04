@@ -68,6 +68,13 @@ function clearEpochOf(rows) {
   return rows && rows[0] ? Number(rows[0].id) : 0;
 }
 
+/** 最近一次清空的时间（ISO 字符串）。一次都没清过是 null。 */
+function clearedAtOf(rows) {
+  if (!rows || !rows[0] || !rows[0].cleared_at) return null;
+  const time = new Date(rows[0].cleared_at);
+  return Number.isNaN(time.getTime()) ? null : time.toISOString();
+}
+
 function retentionCutoff(nowMs) {
   return new Date(nowMs - RETENTION_MS).toISOString();
 }
@@ -117,6 +124,7 @@ module.exports = {
   decideJoin,
   announcesJoin,
   clearEpochOf,
+  clearedAtOf,
   retentionCutoff,
   parseModelContent,
   routePath,
