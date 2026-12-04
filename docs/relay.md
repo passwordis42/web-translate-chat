@@ -2,7 +2,11 @@
 
 这一版把同群消息交给已有 CloudBase 环境 `yishengstudio-001-d7d9opfc0d2452`。网页轮询，不用实时广播。云函数同时代调千问。发消息和翻译是两次请求。
 
-这次没有把云函数或数据库部署上去，也没有部署 GitHub Pages。下面是部署时要做的事。
+公开测试页已经用 `feat/web-first` 的静态导出更新到 `gh-pages`，地址仍是 `https://passwordis42.github.io/web-translate-chat/`。`main` 没有改。
+
+`chat_messages.sender_name` 已在线上加上，迁移版本 `20261205013000`，只加了可空文本列，没有加上长度约束。正在对外服务的函数 `web-translate-chat-http` 仍是旧代码包：它不读写这一列。一次代码更新没有换成新包（平台报临时凭证为空，函数状态停在 UpdateFailed，包大小仍是旧包）。更新之后探测 `/cursor?groupCode=11` 仍返回 200，聊天接口还在用旧包。因此别人的设备暂时看不到显示名称。
+
+要把名称传到别人的设备，用控制台或带账号密钥的部署，把 `cloudfunctions/web-translate-chat/` 更新到已经在跑的 `web-translate-chat-http`。列已经在，可以更新函数。不要改环境变量里的密钥，也不要新建函数。
 
 ## 网页
 
@@ -17,8 +21,7 @@
 - 网关路径：`/web-translate-chat`。路径不透传，函数自己处理 `/messages`、`/translate`、`/cursor`、`/health`。函数也接受带此前缀的路径。
 - 访问鉴权保持关闭。
 - 默认 HTTP 域名：`yishengstudio-001-d7d9opfc0d2452-1511649837.ap-shanghai.app.tcloudbase.com`。
-- 函数经过网关时不要自己写 `Access-Control-Allow-Origin`。网关会按安全域名白名单填写；再写一次会变成两个值，浏览器会全部拦住。
-- 把 `https://passwordis42.github.io` 加进这个环境的跨域 / 安全域名白名单。
+- 函数对 `https://passwordis42.github.io` 返回 `Access-Control-Allow-Origin`，以及 GET、POST、OPTIONS 和 `Content-Type`。公开测试页靠这组头。更新函数时保留它们。
 - 额度和默认域名的频率限制等部署时再核。这次没有核。
 
 环境变量只在云函数配置里填写，不要写进仓库：
@@ -30,7 +33,7 @@
 
 在该环境的 PostgreSQL 执行 `cloudfunctions/web-translate-chat/migrations/001_messages.sql`。
 
-- `chat_messages` 保存原文和发送者名称。客户端消息 ID 唯一，重复提交同一 ID 且正文相同则返回原记录。名称列在 `migrations/002_sender_name.sql`，线上还没执行时，别人的设备看不到名称。
+- `chat_messages` 保存原文和发送者名称。客户端消息 ID 唯一，重复提交同一 ID 且正文相同则返回原记录。线上已有可空的 `sender_name` 列。仓库里的 `migrations/002_sender_name.sql` 还写了 1 到 40 字的约束，这条约束没有在线上执行。旧函数不读写该列，所以别人的设备仍看不到名称。
 - `chat_translations` 按消息 ID 和译文语言各存一条。失败也留下记录，原文不删。
 - 云函数在收发时删除超过约 24 小时的行。没有已读标记，有人看过也不因此删除。
 - 两张表打开了行级安全，没有给匿名或登录用户策略。浏览器不要直接访问表。云函数需要表所有者或具备 BYPASSRLS 的连接。如果函数自己被行级安全挡住，只给函数使用的角色授权。
