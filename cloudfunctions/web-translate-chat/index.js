@@ -27,8 +27,15 @@ function database() {
   return app.rdb();
 }
 
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "https://passwordis42.github.io",
+  "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type",
+  "Vary": "Origin",
+};
+
 function sendJson(res, statusCode, data) {
-  res.writeHead(statusCode, { "Content-Type": "application/json; charset=utf-8" });
+  res.writeHead(statusCode, { "Content-Type": "application/json; charset=utf-8", ...CORS_HEADERS });
   res.end(JSON.stringify(data));
 }
 
@@ -291,7 +298,7 @@ async function handleTranslate(res, body) {
 
 const server = http.createServer(async (req, res) => {
   if (req.method === "OPTIONS") {
-    res.writeHead(204);
+    res.writeHead(204, CORS_HEADERS);
     res.end();
     return;
   }
