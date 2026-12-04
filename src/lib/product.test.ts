@@ -1,0 +1,378 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { COPY, GROUP_NAMES, JA_PHRASES, OPTION_LABEL, phrasesFor, translatedLabel } from "./i18n";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
+import {
+  APP_NAME,
+  GROUPS,
+  applyTranslation,
+  clearedSince,
+  codeMatches,
+  isBlank,
+  keepAfterClear,
+  mergeRelayMessages,
+  normalizeStored,
+  parseModelContent,
+  readCodeEntry,
+  readCodeFromCookie,
+  shouldRequestTranslation,
+  showsEmptyState,
+  shouldShowUiLanguageModal,
+  speakerName,
+  wantsThirdDigit,
+  type ChatMessage,
+} from "./logic";
+
+const sample: ChatMessage = {
+  id: "m1",
+  kind: "text",
+  mine: true,
+  text: "Hello",
+  sourceLang: "unknown",
+  translation: null,
+  targetLang: "zh",
+  status: "pending",
+  sameLanguage: false,
+  createdAt: 1,
+  seq: null,
+  delivery: "sent",
+  authorName: null,
+};
+
+describe("groups and codes", () => {
+  it("keeps the provisional order 11 through 55", () => {
+    assert.deepEqual(
+      GROUPS.map((group) => group.code),
+      ["11", "22", "33", "44", "55"],
+    );
+  });
+
+  it("rejects a wrong code and a short code", () => {
+    assert.equal(codeMatches("g1", "11"), "ok");
+    assert.equal(codeMatches("g1", "22"), "wrong");
+    assert.equal(codeMatches("g2", "22"), "ok");
+    assert.equal(codeMatches("g1", "1"), "short");
+    assert.equal(codeMatches("g1", "ab"), "short");
+  });
+
+  it("does not use the code as a group name", () => {
+    for (const names of Object.values(GROUP_NAMES)) {
+      for (const name of names) {
+        assert.equal(GROUPS.some((group) => group.code === name), false);
+      }
+    }
+  });
+});
+
+describe("admin code and clears", () => {
+  it("opens a third box only after 88, never for a real group code", () => {
+    assert.equal(wantsThirdDigit("88"), true);
+    for (const code of ["11", "22", "33", "44", "55", "89", "8", ""]) assert.equal(wantsThirdDigit(code), false);
+  });
+
+  it("888 is the admin code from any group, two-digit codes behave as before", () => {
+    for (const group of GROUPS) {
+      assert.equal(readCodeEntry(group.id, "888"), "admin");
+      assert.equal(readCodeEntry(group.id, group.code), "ok");
+    }
+    assert.equal(readCodeEntry("g1", "88"), "wrong");
+    assert.equal(readCodeEntry("g1", "8"), "short");
+    assert.equal(readCodeEntry("g1", "889"), "wrong");
+  });
+
+  it("resets only when the cloud clear count differs from what this browser saw", () => {
+    assert.equal(clearedSince(null, null), false);
+    assert.equal(clearedSince(2, null), false);
+    assert.equal(clearedSince(null, 0), false);
+    assert.equal(clearedSince(null, 1), true);
+    assert.equal(clearedSince(1, 1), false);
+    assert.equal(clearedSince(1, 2), true);
+  });
+
+  it("without a stored clear count, drops only local records from before the clear time", () => {
+    const clearedAt = "2026-12-04T22:40:00.000Z";
+    const at = Date.parse(clearedAt);
+    const list = [
+      { ...sample, id: "old", createdAt: at - 1 },
+      { ...sample, id: "same", createdAt: at },
+      { ...sample, id: "new", createdAt: at + 5000 },
+    ];
+    assert.deepEqual(keepAfterClear(list, clearedAt).map((item) => item.id), ["same", "new"]);
+    assert.deepEqual(keepAfterClear(list, null), []);
+    assert.deepEqual(keepAfterClear(list, "not a time"), []);
+  });
+});
+
+describe("interface language", () => {
+  it("always asks again, and only offers three languages", () => {
+    assert.equal(shouldShowUiLanguageModal(), true);
+    assert.deepEqual(Object.keys(OPTION_LABEL), ["zh", "ja", "en"]);
+    assert.deepEqual(Object.keys(COPY), ["zh", "ja", "en"]);
+    const blob = JSON.stringify({ COPY, OPTION_LABEL, GROUP_NAMES });
+    for (const word of ["韩语", "한국어", "西班牙语", "Español", "越南语", "Tiếng Việt"]) {
+      assert.equal(blob.includes(word), false);
+    }
+  });
+
+  it("uses different interface copy in each language", () => {
+    assert.notEqual(COPY.zh.pickTitle, COPY.en.pickTitle);
+    assert.notEqual(COPY.zh.pickTitle, COPY.ja.pickTitle);
+    assert.equal(COPY.zh.confirm, "确定");
+    assert.equal(COPY.ja.confirm, "確定");
+    assert.equal(COPY.en.confirm, "OK");
+  });
+});
+
+describe("messages", () => {
+  it("does not send blank text", () => {
+    assert.equal(isBlank("   \n"), true);
+    assert.equal(isBlank("你好"), false);
+  });
+
+  it("keeps the original when translation fails", () => {
+    const failed = applyTranslation(sample, { ok: false });
+    assert.equal(failed.text, "Hello");
+    assert.equal(failed.status, "failed");
+    assert.equal(failed.translation, null);
+  });
+
+  it("puts a translation under the same original", () => {
+    const parsed = parseModelContent(
+      '{"sourceLang":"en","translation":"大家好"}',
+      "zh",
+      "Hello",
+    );
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    const next = applyTranslation(sample, parsed);
+    assert.equal(next.text, "Hello");
+    assert.equal(next.translation, "大家好");
+    assert.equal(next.sameLanguage, false);
+  });
+
+  it("keeps both lines when the languages match", () => {
+    const parsed = parseModelContent(
+      '{"sourceLang":"zh","translation":"你好"}',
+      "zh",
+      "你好",
+    );
+    assert.equal(parsed.ok, true);
+    if (!parsed.ok) return;
+    assert.equal(parsed.sameLanguage, true);
+    assert.match(translatedLabel("zh", "zh", true), /与原文同语言/);
+  });
+
+  it("turns an interrupted pending message into a failure and keeps the text", () => {
+    const stored = normalizeStored([sample, { nope: true }]);
+    assert.equal(stored.length, 1);
+    assert.equal(stored[0]?.text, "Hello");
+    assert.equal(stored[0]?.status, "failed");
+  });
+});
+
+describe("cookie", () => {
+  it("reads only a known group code", () => {
+    assert.equal(readCodeFromCookie("wtc_group=22"), "22");
+    assert.equal(readCodeFromCookie("other=1; wtc_group=44"), "44");
+    assert.equal(readCodeFromCookie("wtc_group=99"), null);
+    assert.equal(readCodeFromCookie(""), null);
+  });
+});
+
+describe("relay merge", () => {
+  it("does not create a second bubble for the same id", () => {
+    const remote = {
+      id: "m1",
+      seq: 4,
+      text: "Hello",
+      createdAt: "2026-12-04T12:00:00.000Z",
+      translation: {
+        status: "ok" as const,
+        text: "大家好",
+        sourceLang: "en" as const,
+        sameLanguage: false,
+        targetLang: "zh" as const,
+      },
+    };
+    const local = { ...sample, mine: false };
+    const once = mergeRelayMessages([local], [remote], new Set(), "zh");
+    const twice = mergeRelayMessages(once.messages, [remote], new Set(), "zh");
+    assert.equal(twice.messages.length, 1);
+    assert.equal(twice.messages[0]?.translation, "大家好");
+    assert.equal(twice.messages[0]?.delivery, "sent");
+    assert.equal(twice.cursor, 4);
+  });
+
+  it("does not advance the receive cursor from a local send outside this page", () => {
+    const mine: ChatMessage = { ...sample, id: "mine", seq: 90, text: "我刚发出去" };
+    const merged = mergeRelayMessages([mine], [], new Set(["mine"]), "zh");
+    assert.equal(merged.cursor, null);
+    assert.equal(merged.messages.length, 1);
+    assert.equal(merged.messages[0]?.seq, 90);
+  });
+
+  it("stops the receive cursor at this page when a newer local send exists", () => {
+    const mine: ChatMessage = { ...sample, id: "mine", seq: 90, text: "我刚发出去" };
+    const page = [11, 12].map((seq) => ({
+      id: `earlier-${seq}`,
+      seq,
+      text: `前面${seq}`,
+      createdAt: "2026-12-04T12:00:02.000Z",
+      translation: null,
+    }));
+    const merged = mergeRelayMessages([mine], page, new Set(["mine"]), "zh");
+    assert.equal(merged.cursor, 12);
+    assert.equal(merged.messages.length, 3);
+    assert.equal(new Set(merged.messages.map((message) => message.id)).size, 3);
+  });
+
+  it("adds another device's message once", () => {
+    const remote = {
+      id: "other",
+      seq: 5,
+      text: "新消息",
+      createdAt: "2026-12-04T12:00:01.000Z",
+      translation: null,
+    };
+    const merged = mergeRelayMessages([], [remote, remote], new Set(), "en");
+    assert.equal(merged.messages[0]?.targetLang, "en");
+    assert.equal(merged.messages[0]?.status, "pending");
+    assert.equal(shouldRequestTranslation(merged.messages[0]!), true);
+    assert.equal(merged.messages.length, 1);
+    assert.equal(merged.messages[0]?.mine, false);
+    assert.equal(merged.messages[0]?.text, "新消息");
+  });
+});
+
+describe("names and viewer language", () => {
+  it("translates someone else's message into the language selected on this device", () => {
+    const remote = {
+      id: "other",
+      seq: 2,
+      text: "你能看到我的对话吗",
+      createdAt: "2026-12-04T12:00:01.000Z",
+      translation: null,
+      authorName: "七U",
+    };
+    const merged = mergeRelayMessages([], [remote], new Set(), "en");
+    assert.equal(merged.messages[0]?.targetLang, "en");
+    assert.equal(merged.messages[0]?.status, "pending");
+    assert.equal(merged.messages[0]?.mine, false);
+    assert.equal(speakerName(merged.messages[0]!, "我", "群里的人"), "七U");
+    assert.equal(shouldRequestTranslation(merged.messages[0]!), true);
+  });
+
+  it("does not translate the sender's own message on this device", () => {
+    const remote = {
+      id: "mine",
+      seq: 3,
+      text: "你是谁啊",
+      createdAt: "2026-12-04T12:00:00.000Z",
+      translation: {
+        status: "ok" as const,
+        text: "Who are you?",
+        sourceLang: "zh" as const,
+        sameLanguage: false,
+        targetLang: "en" as const,
+      },
+      authorName: "七U",
+    };
+    const merged = mergeRelayMessages([], [remote], new Set(["mine"]), "en");
+    assert.equal(merged.messages[0]?.mine, true);
+    assert.equal(merged.messages[0]?.translation, null);
+    assert.equal(shouldRequestTranslation(merged.messages[0]!), false);
+    assert.equal(speakerName({ mine: true, authorName: null }, "我", "群里的人"), "我");
+    assert.equal(speakerName({ mine: false, authorName: null }, "我", "群里的人"), "群里的人");
+  });
+
+  it("uses the same page name in every interface language", () => {
+    assert.equal(APP_NAME, "kai和chiyu 的专属翻译器");
+    assert.equal(COPY.zh.appName, APP_NAME);
+    assert.equal(COPY.ja.appName, APP_NAME);
+    assert.equal(COPY.en.appName, APP_NAME);
+  });
+});
+
+describe("join notices", () => {
+  const notice = {
+    id: "join-1",
+    seq: 7,
+    kind: "join" as const,
+    text: "chiyu",
+    createdAt: "2026-12-05T08:00:00.000Z",
+    translation: null,
+    authorName: "chiyu",
+  };
+
+  it("keeps a join notice from another device as a notice, without asking for a translation", () => {
+    const merged = mergeRelayMessages([], [notice], new Set(), "ja");
+    assert.equal(merged.messages.length, 1);
+    assert.equal(merged.messages[0]?.kind, "join");
+    assert.equal(merged.messages[0]?.authorName, "chiyu");
+    assert.equal(merged.messages[0]?.translation, null);
+    assert.equal(shouldRequestTranslation(merged.messages[0]!), false);
+    assert.equal(merged.cursor, 7);
+  });
+
+  it("hides the empty chat hint once a join notice is in the list", () => {
+    const merged = mergeRelayMessages([], [notice], new Set(), "zh");
+    assert.equal(showsEmptyState([], null), true);
+    assert.equal(showsEmptyState([], []), true);
+    assert.equal(showsEmptyState(merged.messages, null), false);
+    assert.equal(showsEmptyState([...merged.messages, sample], []), false);
+  });
+
+  it("hides the empty chat hint when the member list already has people", () => {
+    const members = [{ name: "甲核", joinedAt: "2026-12-05T08:00:00.000Z", you: false }];
+    assert.equal(showsEmptyState([], members), false);
+  });
+
+  it("puts the entered name into the notice copy in every interface language", () => {
+    assert.match(COPY.zh.joinedNote("chiyu"), /chiyu/);
+    assert.match(COPY.ja.joinedNote("chiyu"), /chiyu/);
+    assert.match(COPY.en.joinedNote("chiyu"), /chiyu/);
+  });
+
+  it("keeps older stored messages as normal text messages", () => {
+    const legacy = { ...sample, status: "ok" } as Record<string, unknown>;
+    delete legacy.kind;
+    const stored = normalizeStored([legacy]);
+    assert.equal(stored[0]?.kind, "text");
+  });
+});
+
+describe("Japanese line breaks", () => {
+  it("splits the Japanese copy into phrases that join back to the exact text", () => {
+    for (const [key, phrases] of Object.entries(JA_PHRASES)) {
+      assert.equal(phrases!.join(""), COPY.ja[key as keyof typeof COPY.ja]);
+    }
+    assert.deepEqual(phrasesFor("ja", "back"), ["グループ一覧", "へ戻る"]);
+    assert.equal(phrasesFor("zh", "back"), null);
+    assert.deepEqual(phrasesFor("ja", "leave"), ["退出する"]);
+    assert.deepEqual([COPY.zh.leave, COPY.ja.leave, COPY.en.leave], ["退出", "退出する", "Leave"]);
+    assert.equal(phrasesFor("en", "typingOnly"), null);
+  });
+});
+
+describe("public source", () => {
+  it("does not put a key or a direct Qwen call in the page source", () => {
+    const root = path.join(process.cwd(), "src");
+    const files: string[] = [];
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        const full = path.join(dir, name);
+        if (statSync(full).isDirectory()) walk(full);
+        else files.push(full);
+      }
+    };
+    walk(root);
+    const blob = files
+      .filter((file) => /\.(ts|tsx|css|svg|json|md)$/.test(file))
+      .map((file) => readFileSync(file, "utf8"))
+      .join("\n");
+    const qwenHost = ["dashscope", "aliyuncs.com"].join(".");
+    assert.equal(blob.includes(qwenHost), false);
+    assert.equal(blob.includes(["sk", "-"].join("")), false);
+  });
+});
