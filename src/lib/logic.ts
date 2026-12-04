@@ -34,7 +34,13 @@ export type ChatMessage = {
   delivery: Delivery;
   /** 发送者自己填的显示名称。旧消息没有。 */
   authorName: string | null;
+  /** join 是进群提示：正文是进入者的名称，不翻译，不算对话。 */
+  kind: MessageKind;
 };
+
+export type MessageKind = "text" | "join";
+
+export type Member = { name: string; joinedAt: string; you: boolean };
 
 export type RemoteTranslation = {
   status: "ok" | "failed";
@@ -51,12 +57,19 @@ export type RemoteMessage = {
   createdAt: string;
   translation: RemoteTranslation | null;
   authorName?: string | null;
+  kind?: MessageKind;
 };
 
 export const APP_NAME = "kai和chiyu 的专属翻译器";
 
-export function shouldRequestTranslation(message: Pick<ChatMessage, "mine" | "delivery" | "status">): boolean {
-  return !message.mine && message.delivery === "sent" && message.status === "pending";
+export function shouldRequestTranslation(
+  message: Pick<ChatMessage, "mine" | "delivery" | "status" | "kind">,
+): boolean {
+  return message.kind !== "join" && !message.mine && message.delivery === "sent" && message.status === "pending";
+}
+
+export function hasConversation(messages: Pick<ChatMessage, "kind">[]): boolean {
+  return messages.some((message) => message.kind !== "join");
 }
 
 export function speakerName(
@@ -71,6 +84,7 @@ export function speakerName(
 
 export function messagesForViewerLanguage(messages: ChatMessage[], lang: Lang): ChatMessage[] {
   return messages.map((message) => {
+    if (message.kind === "join") return message;
     if (message.mine) {
       if (!message.translation && message.status !== "pending") return message;
       return { ...message, translation: null, status: "ok", sameLanguage: false };
@@ -206,7 +220,9 @@ function finishStored(message: ChatMessage): ChatMessage {
       : "sent";
   const seq = typeof message.seq === "number" ? message.seq : null;
   const authorName = typeof message.authorName === "string" && message.authorName.trim() ? message.authorName.trim() : null;
-  const next: ChatMessage = { ...message, delivery, seq, authorName };
+  const kind: MessageKind = message.kind === "join" ? "join" : "text";
+  const next: ChatMessage = { ...message, delivery, seq, authorName, kind };
+  if (kind === "join") return { ...next, delivery: "sent", status: "ok", translation: null };
   if (next.delivery === "sending") {
     return { ...next, delivery: "send_failed" };
   }
@@ -226,7 +242,7 @@ function viewedTranslation(item: RemoteMessage, viewerLang: Lang, mine: boolean)
   ChatMessage,
   "targetLang" | "status" | "translation" | "sourceLang" | "sameLanguage"
 > {
-  if (mine) {
+  if (mine || item.kind === "join") {
     return {
       targetLang: viewerLang,
       status: "ok",
@@ -276,6 +292,7 @@ export function mergeRelayMessages(
     const mine = ownIds.has(item.id) || Boolean(current?.mine);
     const viewed = viewedTranslation(item, viewerLang, mine);
     const authorName = item.authorName?.trim() || current?.authorName || null;
+    const kind: MessageKind = item.kind === "join" ? "join" : "text";
     if (!current) {
       byId.set(item.id, {
         id: item.id,
@@ -285,6 +302,7 @@ export function mergeRelayMessages(
         seq: item.seq,
         delivery: "sent",
         authorName,
+        kind,
         ...viewed,
       });
       continue;
@@ -297,6 +315,7 @@ export function mergeRelayMessages(
       delivery: "sent",
       createdAt: Number.isNaN(createdAt) ? current.createdAt : createdAt,
       authorName,
+      kind,
       ...viewed,
     });
   }

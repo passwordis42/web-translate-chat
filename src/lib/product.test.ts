@@ -8,6 +8,7 @@ import {
   GROUPS,
   applyTranslation,
   codeMatches,
+  hasConversation,
   isBlank,
   mergeRelayMessages,
   normalizeStored,
@@ -21,6 +22,7 @@ import {
 
 const sample: ChatMessage = {
   id: "m1",
+  kind: "text",
   mine: true,
   text: "Hello",
   sourceLang: "unknown",
@@ -246,6 +248,47 @@ describe("names and viewer language", () => {
     assert.equal(COPY.zh.appName, APP_NAME);
     assert.equal(COPY.ja.appName, APP_NAME);
     assert.equal(COPY.en.appName, APP_NAME);
+  });
+});
+
+describe("join notices", () => {
+  const notice = {
+    id: "join-1",
+    seq: 7,
+    kind: "join" as const,
+    text: "chiyu",
+    createdAt: "2026-12-05T08:00:00.000Z",
+    translation: null,
+    authorName: "chiyu",
+  };
+
+  it("keeps a join notice from another device as a notice, without asking for a translation", () => {
+    const merged = mergeRelayMessages([], [notice], new Set(), "ja");
+    assert.equal(merged.messages.length, 1);
+    assert.equal(merged.messages[0]?.kind, "join");
+    assert.equal(merged.messages[0]?.authorName, "chiyu");
+    assert.equal(merged.messages[0]?.translation, null);
+    assert.equal(shouldRequestTranslation(merged.messages[0]!), false);
+    assert.equal(merged.cursor, 7);
+  });
+
+  it("still shows the empty chat hint when only join notices exist", () => {
+    const merged = mergeRelayMessages([], [notice], new Set(), "zh");
+    assert.equal(hasConversation(merged.messages), false);
+    assert.equal(hasConversation([...merged.messages, sample]), true);
+  });
+
+  it("puts the entered name into the notice copy in every interface language", () => {
+    assert.match(COPY.zh.joinedNote("chiyu"), /chiyu/);
+    assert.match(COPY.ja.joinedNote("chiyu"), /chiyu/);
+    assert.match(COPY.en.joinedNote("chiyu"), /chiyu/);
+  });
+
+  it("keeps older stored messages as normal text messages", () => {
+    const legacy = { ...sample, status: "ok" } as Record<string, unknown>;
+    delete legacy.kind;
+    const stored = normalizeStored([legacy]);
+    assert.equal(stored[0]?.kind, "text");
   });
 });
 

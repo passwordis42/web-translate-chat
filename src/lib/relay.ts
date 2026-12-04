@@ -1,4 +1,4 @@
-import type { Lang, RemoteMessage } from "./logic";
+import type { Lang, Member, RemoteMessage } from "./logic";
 
 /** 已有环境的默认 HTTP 域名。网关路径约定为 /web-translate-chat，路径不透传。 */
 export const RELAY_BASE =
@@ -10,7 +10,13 @@ export type SendResult =
   | { ok: true; seq: number; createdAt: string; duplicate: boolean }
   | { ok: false };
 
-export type PollResult = { ok: true; messages: RemoteMessage[] } | { ok: false };
+/** members 为空表示云函数还是旧版本，没有返回成员。 */
+export type PollResult = { ok: true; messages: RemoteMessage[]; members: Member[] | null } | { ok: false };
+
+/** unsupported：云函数还没有进群接口，不用再试。 */
+export type JoinResult =
+  | { ok: true; notice: RemoteMessage | null; members: Member[] }
+  | { ok: false; unsupported: boolean };
 
 export type CursorResult = { ok: true; seq: number } | { ok: false };
 
@@ -39,7 +45,35 @@ function asMessage(value: unknown): RemoteMessage | null {
     createdAt: row.createdAt,
     translation: row.translation ?? null,
     authorName,
+    kind: row.kind === "join" ? "join" : "text",
   };
+}
+
+function asMembers(value: unknown): Member[] | null {
+  if (!Array.isArray(value)) return null;
+  return value.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const row = item as Partial<Member>;
+    const name = typeof row.name === "string" ? row.name.trim() : "";
+    if (!name) return [];
+    return [{ name, joinedAt: typeof row.joinedAt === "string" ? row.joinedAt : "", you: row.you === true }];
+  });
+}
+
+export async function joinGroup(groupCode: string, memberId: string, name: string, id: string): Promise<JoinResult> {
+  try {
+    const response = await fetch(`${RELAY_BASE}/join`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ groupCode, memberId, name, id }),
+    });
+    if (response.status === 404) return { ok: false, unsupported: true };
+    if (!response.ok) return { ok: false, unsupported: false };
+    const data = (await readJson(response)) as { notice?: unknown; members?: unknown } | null;
+    return { ok: true, notice: asMessage(data?.notice), members: asMembers(data?.members) ?? [] };
+  } catch {
+    return { ok: false, unsupported: false };
+  }
 }
 
 export async function postMessage(
@@ -76,19 +110,25 @@ export async function markCursor(groupCode: string): Promise<CursorResult> {
   }
 }
 
-export async function pollMessages(groupCode: string, after: number, targetLang: Lang): Promise<PollResult> {
+export async function pollMessages(
+  groupCode: string,
+  after: number,
+  targetLang: Lang,
+  memberId: string,
+): Promise<PollResult> {
   try {
     const query = new URLSearchParams({
       groupCode,
       after: String(after),
       targetLang,
+      memberId,
     });
     const response = await fetch(`${RELAY_BASE}/messages?${query.toString()}`);
     if (!response.ok) return { ok: false };
-    const data = (await readJson(response)) as { messages?: unknown } | null;
+    const data = (await readJson(response)) as { messages?: unknown; members?: unknown } | null;
     if (!data || !Array.isArray(data.messages)) return { ok: false };
     const messages = data.messages.map(asMessage).filter((item): item is RemoteMessage => item !== null);
-    return { ok: true, messages };
+    return { ok: true, messages, members: asMembers(data.members) };
   } catch {
     return { ok: false };
   }

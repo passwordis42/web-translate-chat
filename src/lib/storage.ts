@@ -10,6 +10,7 @@ import {
 const UI_KEY = "wtc_ui_lang";
 const TR_KEY = "wtc_tr_lang";
 const NAME_KEY = "wtc_display_name";
+const MEMBER_KEY = "wtc_member_id";
 
 export function historyKey(groupId: string): string {
   return `wtc_history_${groupId}`;
@@ -60,6 +61,19 @@ export function readDisplayName(): string | null {
 
 export function saveDisplayName(name: string) {
   localStorage.setItem(NAME_KEY, name.trim());
+}
+
+/** 这台浏览器在群成员表里的随机 ID。不是账号，清掉浏览器数据就换一个。 */
+export function readMemberId(): string {
+  try {
+    const saved = localStorage.getItem(MEMBER_KEY);
+    if (saved && /^[A-Za-z0-9_-]{8,80}$/.test(saved)) return saved;
+    const fresh = crypto.randomUUID();
+    localStorage.setItem(MEMBER_KEY, fresh);
+    return fresh;
+  } catch {
+    return crypto.randomUUID();
+  }
 }
 
 export function loadMessages(groupId: string): ChatMessage[] {

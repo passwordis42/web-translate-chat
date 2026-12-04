@@ -135,3 +135,34 @@ test("a failed send retries with the same id and stays one bubble", async ({ pag
   await expect(page.getByTestId("bubble").filter({ hasText: "DROP" })).toHaveCount(1);
   expect(dashscope).toEqual([]);
 });
+
+test("the page name and the interface button stay on one line on phones", async ({ page }) => {
+  for (const width of [390, 375, 360]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(home);
+    for (const lang of ["中文", "日本語", "English"]) {
+      await page.getByTestId("ui-lang-options").getByRole("button", { name: lang }).click();
+      const name = page.locator(".brand-name");
+      await expect(name).toHaveText("kai和chiyu 的专属翻译器");
+      const metrics = await name.evaluate((node) => {
+        const style = getComputedStyle(node);
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return {
+          lines: range.getClientRects().length,
+          height: node.getBoundingClientRect().height,
+          lineHeight: parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.2,
+          clipped: node.scrollWidth > node.clientWidth + 1,
+        };
+      });
+      expect(metrics.height, `${width} ${lang}`).toBeLessThan(metrics.lineHeight * 1.6);
+      expect(metrics.clipped, `${width} ${lang}`).toBe(false);
+      const pill = page.locator(".lang-pill-value");
+      await expect(pill).toHaveText(lang);
+      const pillBox = await pill.boundingBox();
+      const topbar = await page.locator(".topbar").boundingBox();
+      expect(pillBox!.height, `${width} ${lang}`).toBeLessThan(24);
+      expect(pillBox!.x + pillBox!.width).toBeLessThanOrEqual(topbar!.width);
+    }
+  }
+});

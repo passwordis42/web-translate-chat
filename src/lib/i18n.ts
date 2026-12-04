@@ -49,7 +49,8 @@ export type Copy = {
   trTitle: string;
   trLead: string;
   trHint: string;
-  online: string;
+  members: string;
+  joinedNote: (name: string) => string;
   trLangLabel: string;
   change: string;
   today: string;
@@ -104,7 +105,8 @@ const zh: Copy = {
   trTitle: "把别人的消息译成哪种语言",
   trLead: "原文仍显示在上面，进群后可随时在顶部改。",
   trHint: "这里不改网页界面语言。",
-  online: "3 人在线（示意）",
+  members: "群成员",
+  joinedNote: (name) => `${name} 进入了这个聊天`,
   trLangLabel: "译文语言",
   change: "改",
   today: "今天",
@@ -159,7 +161,8 @@ const ja: Copy = {
   trTitle: "相手のメッセージをどの言語に訳しますか",
   trLead: "原文は上に残ります。入ったあと、上の欄からいつでも変えられます。",
   trHint: "ここではページの表示言語は変わりません。",
-  online: "3人オンライン（見本）",
+  members: "メンバー",
+  joinedNote: (name) => `${name} さんがこのチャットに入りました`,
   trLangLabel: "訳文の言語",
   change: "変更",
   today: "今日",
@@ -214,7 +217,8 @@ const en: Copy = {
   trTitle: "Which language should messages be translated into?",
   trLead: "The original stays on top. After you enter, you can change this from the top of the chat.",
   trHint: "This does not change the interface language.",
-  online: "3 online (placeholder)",
+  members: "Members",
+  joinedNote: (name) => `${name} joined this chat`,
   trLangLabel: "Translation",
   change: "Change",
   today: "Today",

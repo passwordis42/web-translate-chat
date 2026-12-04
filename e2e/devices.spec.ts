@@ -86,3 +86,52 @@ test("an incoming translation failure keeps the original and can be retried", as
   await first.close();
   await second.close();
 });
+
+test("both devices see who joined and the member nicknames", async ({ browser }) => {
+  test.setTimeout(60_000);
+  const relay = createRelay();
+  const first = await browser.newContext();
+  const second = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const pageA = await first.newPage();
+  const pageB = await second.newPage();
+  await pageA.route(RELAY_GLOB, (route) => relay.handle(route));
+  await pageB.route(RELAY_GLOB, (route) => relay.handle(route));
+  await enterGroupOne(pageA, "kai");
+  await expect(pageA.getByTestId("join-note").filter({ hasText: "kai 进入了这个聊天" })).toHaveCount(1);
+  await expect(pageA.getByTestId("members")).toContainText("kai");
+
+  await enterGroupOne(pageB, "chiyu");
+  await expect(pageB.getByTestId("join-note").filter({ hasText: "chiyu 进入了这个聊天" })).toHaveCount(1);
+  await expect(pageB.getByTestId("member")).toHaveCount(2);
+  await expect(pageB.getByTestId("member").filter({ hasText: "chiyu" })).toContainText("我");
+
+  await expect(pageA.getByTestId("join-note").filter({ hasText: "chiyu 进入了这个聊天" })).toHaveCount(1);
+  await expect(pageA.getByTestId("member")).toHaveCount(2);
+  await expect(pageA.getByTestId("members")).toContainText("chiyu");
+  await expect(pageA.getByTestId("empty")).toBeVisible();
+
+  await pageB.getByTestId("draft").fill("hello kai");
+  await pageB.getByTestId("draft").press("Enter");
+  const incoming = pageA.getByTestId("bubble").filter({ hasText: "hello kai" });
+  await expect(incoming.getByText("译好了")).toBeVisible();
+  await expect(pageA.getByTestId("empty")).toHaveCount(0);
+  await expect(pageA.getByTestId("join-note")).toHaveCount(2);
+  expect(relay.rows.filter((row) => row.kind === "join")).toHaveLength(2);
+  await first.close();
+  await second.close();
+});
+
+test("an older relay without join support still lets people chat", async ({ browser }) => {
+  test.setTimeout(60_000);
+  const relay = createRelay({ joinSupported: false });
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.route(RELAY_GLOB, (route) => relay.handle(route));
+  await enterGroupOne(page, "kai");
+  await page.getByTestId("draft").fill("still works");
+  await page.getByTestId("draft").press("Enter");
+  await expect(page.getByTestId("bubble").filter({ hasText: "still works" }).getByText("已发送")).toBeVisible();
+  await expect(page.getByTestId("members")).toHaveCount(0);
+  await expect(page.getByTestId("join-note")).toHaveCount(0);
+  await context.close();
+});

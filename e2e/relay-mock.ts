@@ -3,7 +3,16 @@ import type { Route } from "@playwright/test";
 export const RELAY_GLOB =
   "https://yishengstudio-001-d7d9opfc0d2452-1511649837.ap-shanghai.app.tcloudbase.com/**";
 
-type Row = { seq: number; id: string; groupCode: string; text: string; createdAt: string; authorName: string | null };
+type Row = {
+  seq: number;
+  id: string;
+  groupCode: string;
+  text: string;
+  createdAt: string;
+  authorName: string | null;
+  kind: "text" | "join";
+};
+type MemberRow = { groupCode: string; memberId: string; name: string; joinedAt: string };
 type Translation = {
   status: "ok" | "failed";
   text: string | null;
@@ -12,9 +21,17 @@ type Translation = {
   targetLang: string;
 };
 
-export function createRelay() {
+export function createRelay(options: { joinSupported?: boolean } = {}) {
+  const joinSupported = options.joinSupported ?? true;
   let seq = 0;
   const rows: Row[] = [];
+  const members: MemberRow[] = [];
+
+  function memberList(groupCode: string | null, memberId: string | null) {
+    return members
+      .filter((member) => member.groupCode === groupCode)
+      .map((member) => ({ name: member.name, joinedAt: member.joinedAt, you: member.memberId === memberId }));
+  }
   const translations = new Map<string, Translation>();
   const attempts = new Map<string, number>();
 
@@ -25,6 +42,7 @@ export function createRelay() {
       text: row.text,
       createdAt: row.createdAt,
       authorName: row.authorName,
+      kind: row.kind,
       translation: targetLang ? (translations.get(`${row.id}:${targetLang}`) ?? null) : null,
     };
   }
@@ -52,7 +70,11 @@ export function createRelay() {
       const messages = rows
         .filter((row) => row.groupCode === code && row.seq > after)
         .map((row) => message(row, lang));
-      await json(200, { ok: true, messages });
+      if (!joinSupported) {
+        await json(200, { ok: true, messages });
+        return;
+      }
+      await json(200, { ok: true, messages, members: memberList(code, url.searchParams.get("memberId")) });
       return;
     }
     const body = request.postDataJSON() as {
@@ -61,7 +83,38 @@ export function createRelay() {
       text?: string;
       targetLang?: string;
       authorName?: string;
+      memberId?: string;
+      name?: string;
     };
+    if (request.method() === "POST" && path === "/join" && joinSupported) {
+      const code = String(body.groupCode);
+      const memberId = String(body.memberId);
+      const name = String(body.name ?? "").trim();
+      const existing = members.find((member) => member.groupCode === code && member.memberId === memberId);
+      const changed = !existing || existing.name !== name;
+      if (existing) existing.name = name;
+      else members.push({ groupCode: code, memberId, name, joinedAt: new Date().toISOString() });
+      let notice = null;
+      if (changed) {
+        let row = rows.find((item) => item.id === body.id);
+        if (!row) {
+          seq += 1;
+          row = {
+            seq,
+            id: String(body.id),
+            groupCode: code,
+            text: name,
+            createdAt: new Date().toISOString(),
+            authorName: name,
+            kind: "join",
+          };
+          rows.push(row);
+        }
+        notice = message(row, null);
+      }
+      await json(200, { ok: true, notice, members: memberList(code, memberId) });
+      return;
+    }
     if (request.method() === "POST" && path === "/messages") {
       if (body.text === "DROP" && !rows.some((row) => row.id === body.id)) {
         const seen = attempts.get(`drop:${body.id}`) ?? 0;
@@ -73,7 +126,7 @@ export function createRelay() {
       }
       const existing = rows.find((row) => row.id === body.id);
       if (existing) {
-        if (existing.text !== body.text || existing.groupCode !== body.groupCode) {
+        if (existing.kind === "join" || existing.text !== body.text || existing.groupCode !== body.groupCode) {
           await json(409, { ok: false, error: "id_conflict" });
           return;
         }
@@ -88,6 +141,7 @@ export function createRelay() {
         text: String(body.text),
         createdAt: new Date().toISOString(),
         authorName: typeof body.authorName === "string" && body.authorName.trim() ? body.authorName.trim() : null,
+        kind: "text",
       };
       rows.push(row);
       await json(200, { ok: true, duplicate: false, message: message(row, null) });
@@ -95,8 +149,8 @@ export function createRelay() {
     }
     if (request.method() === "POST" && path === "/translate") {
       const row = rows.find((item) => item.id === body.id && item.groupCode === body.groupCode);
-      if (!row) {
-        await json(404, { ok: false, error: "not_found" });
+      if (!row || row.kind === "join") {
+        await json(row ? 400 : 404, { ok: false, error: row ? "not_translatable" : "not_found" });
         return;
       }
       const count = (attempts.get(row.id) ?? 0) + 1;
