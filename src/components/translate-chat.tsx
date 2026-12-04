@@ -15,6 +15,7 @@ import {
   codeMatches,
   groupByCode,
   groupById,
+  hasConversation,
   isBlank,
   mergeRelayMessages,
   messagesForViewerLanguage,
@@ -23,8 +24,16 @@ import {
   speakerName,
   type ChatMessage,
   type Lang,
+  type Member,
 } from "@/lib/logic";
-import { POLL_INTERVAL_MS, markCursor, pollMessages, postMessage, translateOnServer } from "@/lib/relay";
+import {
+  POLL_INTERVAL_MS,
+  joinGroup,
+  markCursor,
+  pollMessages,
+  postMessage,
+  translateOnServer,
+} from "@/lib/relay";
 import {
   addOwnId,
   clearGroupCookie,
@@ -32,6 +41,7 @@ import {
   readCursor,
   readDisplayName,
   readGroupCookie,
+  readMemberId,
   readOwnIds,
   readTrLang,
   readUiLang,
@@ -42,7 +52,8 @@ import {
   saveUiLang,
   writeGroupCookie,
 } from "@/lib/storage";
-import { LockIcon, LogoMark } from "./icons";
+import { GlobeIcon, LanternIcon, LockIcon, LogoMark } from "./icons";
+import { Scenery } from "./scenery";
 
 const HTML_LANG: Record<Lang, string> = {
   zh: "zh-CN",
@@ -59,6 +70,16 @@ function enterHeading(lang: Lang, name: string) {
 function groupName(lang: Lang, id: string) {
   const index = GROUPS.findIndex((group) => group.id === id);
   return index >= 0 ? GROUP_NAMES[lang][index] : "";
+}
+
+function initialOf(name: string) {
+  return (Array.from(name.trim())[0] ?? "?").toUpperCase();
+}
+
+function toneOf(name: string) {
+  let sum = 0;
+  for (const char of name) sum = (sum * 31 + (char.codePointAt(0) ?? 0)) % 997;
+  return sum % 5;
 }
 
 function dayKey(stamp: number) {
@@ -140,7 +161,14 @@ export default function TranslateChat() {
   const [nameDraft, setNameDraft] = useState("");
   const [nameOpen, setNameOpen] = useState(false);
   const [nameError, setNameError] = useState("");
+  const [membersByGroup, setMembersByGroup] = useState<Record<string, Member[] | null>>({});
   const gatePassed = useRef(false);
+  const nameRef = useRef<string | null>(null);
+  const joinedKeys = useRef(new Set<string>());
+  const noticeIds = useRef(new Map<string, string>());
+  const joinInflight = useRef(false);
+  const joinUnsupported = useRef(false);
+  const pullNow = useRef<(() => void) | null>(null);
   const nameConfirmed = useRef(false);
   const secondDigit = useRef<HTMLInputElement>(null);
   const composing = useRef(false);
@@ -177,6 +205,8 @@ export default function TranslateChat() {
     [activeId, byGroup],
   );
   messagesRef.current = messages;
+  const members = activeId ? (membersByGroup[activeId] ?? null) : null;
+  const conversation = hasConversation(messages);
 
   useEffect(() => {
     const node = scroller.current;
@@ -208,17 +238,61 @@ export default function TranslateChat() {
     let stopped = false;
     let timer = 0;
 
+    const memberId = readMemberId();
+
+    // 进群提示由云函数写进消息表，和普通消息走同一个序号，所以要在记下接收位置之后再报到。
+    async function join() {
+      const name = nameRef.current;
+      if (!name || joinUnsupported.current || joinInflight.current) return;
+      const key = `${currentGroup.id}:${name}`;
+      if (joinedKeys.current.has(key)) return;
+      let noticeId = noticeIds.current.get(key);
+      if (!noticeId) {
+        noticeId = crypto.randomUUID();
+        noticeIds.current.set(key, noticeId);
+      }
+      joinInflight.current = true;
+      try {
+        const result = await joinGroup(currentGroup.code, memberId, name, noticeId);
+        if (!result.ok) {
+          if (result.unsupported) joinUnsupported.current = true;
+          return;
+        }
+        joinedKeys.current.add(key);
+        if (stopped) return;
+        setMembersByGroup((prev) => ({ ...prev, [currentGroup.id]: result.members }));
+        const notice = result.notice;
+        if (notice) {
+          setByGroup((prev) => {
+            const merged = mergeRelayMessages(prev[currentGroup.id] ?? [], [notice], new Set(), targetLang);
+            saveMessages(currentGroup.id, merged.messages);
+            return { ...prev, [currentGroup.id]: merged.messages };
+          });
+        }
+      } finally {
+        joinInflight.current = false;
+      }
+    }
+
     async function pull() {
       if (stopped || document.visibilityState !== "visible") return;
-      const cursor = readCursor(currentGroup.id);
+      let cursor = readCursor(currentGroup.id);
       if (cursor == null) {
         const marked = await markCursor(currentGroup.code);
         if (stopped || !marked.ok) return;
         if (readCursor(currentGroup.id) == null) saveCursor(currentGroup.id, marked.seq);
-        return;
+        cursor = readCursor(currentGroup.id);
+        if (cursor == null) return;
       }
-      const page = await pollMessages(currentGroup.code, cursor, targetLang);
-      if (stopped || !page.ok || page.messages.length === 0) return;
+      await join();
+      if (stopped) return;
+      const page = await pollMessages(currentGroup.code, cursor, targetLang, memberId);
+      if (stopped || !page.ok) return;
+      if (page.members) {
+        const members = page.members;
+        setMembersByGroup((prev) => ({ ...prev, [currentGroup.id]: members }));
+      }
+      if (page.messages.length === 0) return;
       const own = new Set(readOwnIds(currentGroup.id));
       setByGroup((prev) => {
         const merged = mergeRelayMessages(prev[currentGroup.id] ?? [], page.messages, own, targetLang);
@@ -234,6 +308,7 @@ export default function TranslateChat() {
     const kick = () => {
       void pull();
     };
+    pullNow.current = kick;
     kick();
     const loop = () => {
       timer = window.setTimeout(async () => {
@@ -249,6 +324,7 @@ export default function TranslateChat() {
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       stopped = true;
+      if (pullNow.current === kick) pullNow.current = null;
       window.clearTimeout(timer);
       window.removeEventListener("online", kick);
       document.removeEventListener("visibilitychange", onVisible);
@@ -281,6 +357,7 @@ export default function TranslateChat() {
 
   function enterGroup(id: string, askTr: boolean) {
     nameConfirmed.current = false;
+    nameRef.current = null;
     setActiveId(id);
     setCodeFor(null);
     setScreen("chat");
@@ -313,9 +390,11 @@ export default function TranslateChat() {
     const name = nameDraft.trim();
     saveDisplayName(name);
     setDisplayName(name);
+    nameRef.current = name;
     nameConfirmed.current = true;
     setNameError("");
     setNameOpen(false);
+    pullNow.current?.();
   }
 
   function openCode(id: string) {
@@ -402,6 +481,7 @@ export default function TranslateChat() {
     if (!activeId || !trLang || !displayName || isBlank(draft) || composing.current) return;
     const message: ChatMessage = {
       id: crypto.randomUUID(),
+      kind: "text",
       mine: true,
       text: draft.trim(),
       sourceLang: "unknown",
@@ -473,14 +553,21 @@ export default function TranslateChat() {
 
   return (
     <div className="app">
+      <Scenery />
       <header className="topbar">
         <div className="brand">
           <LogoMark />
           <span className="brand-name">{copy.appName}</span>
         </div>
-        <button type="button" className="lang-pill" onClick={() => setUiOpen(true)}>
-          {copy.uiLangPrefix}
-          {OPTION_LABEL[uiLang]}
+        <button
+          type="button"
+          className="lang-pill"
+          aria-label={`${copy.uiLangPrefix}${OPTION_LABEL[uiLang]}`}
+          onClick={() => setUiOpen(true)}
+        >
+          <GlobeIcon />
+          <span className="lang-pill-prefix">{copy.uiLangPrefix}</span>
+          <span className="lang-pill-value">{OPTION_LABEL[uiLang]}</span>
         </button>
       </header>
 
@@ -517,7 +604,7 @@ export default function TranslateChat() {
                   <button type="button" className="back-link mobile-back" onClick={() => setScreen("list")}>
                     {copy.back}
                   </button>
-                  {groupName(uiLang, activeId)} <span>← {copy.online}</span>
+                  <span className="presence-name">{groupName(uiLang, activeId)}</span>
                 </h1>
                 <div className="tr-pill">
                   <span>{copy.trLangLabel}</span>
@@ -533,21 +620,52 @@ export default function TranslateChat() {
                   </button>
                 </div>
               </div>
-              <div className={messages.length === 0 ? "scroller is-empty" : "scroller"} ref={scroller}>
-                {messages.length === 0 ? (
-                  <div className="empty" data-testid="empty">
-                    <div className="empty-ghost" />
-                    <h2 className="empty-title">{copy.emptyTitle}</h2>
-                    <p className="empty-body">{copy.emptyBody}</p>
-                  </div>
-                ) : (
-                  messages.map((message, index) => {
+              {members && members.length > 0 ? (
+                <div className="members" data-testid="members">
+                  <span className="members-label">
+                    {copy.members}
+                    <b>{members.length}</b>
+                  </span>
+                  <ul className="member-list">
+                    {members.map((member, index) => (
+                      <li
+                        key={`${member.name}-${index}`}
+                        className={member.you ? "member is-you" : "member"}
+                        data-testid="member"
+                      >
+                        <span className={`member-face tone-${toneOf(member.name)}`} aria-hidden="true">
+                          {initialOf(member.name)}
+                        </span>
+                        <span className="member-name">{member.name}</span>
+                        {member.you ? <span className="member-you">{copy.me}</span> : null}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+              <div className={conversation ? "scroller" : "scroller is-empty"} ref={scroller}>
+                {messages.map((message, index) => {
                     const showDay = index === 0 || dayKey(message.createdAt) !== dayKey(messages[index - 1].createdAt);
+                    const day = showDay ? (
+                      <div className="day-label">{dayLabel(message.createdAt, uiLang, copy.today)}</div>
+                    ) : null;
+                    if (message.kind === "join") {
+                      return (
+                        <div key={message.id}>
+                          {day}
+                          <div className="join-note" data-testid="join-note">
+                            <LanternIcon />
+                            <span>{copy.joinedNote(message.authorName || message.text)}</span>
+                            <time dateTime={new Date(message.createdAt).toISOString()}>
+                              {clock(message.createdAt, uiLang)}
+                            </time>
+                          </div>
+                        </div>
+                      );
+                    }
                     return (
                       <div key={message.id}>
-                        {showDay ? (
-                          <div className="day-label">{dayLabel(message.createdAt, uiLang, copy.today)}</div>
-                        ) : null}
+                        {day}
                         <article className={message.mine ? "msg mine" : "msg"} data-testid="bubble">
                           <div className="msg-meta">
                             <strong>{speakerName(message, copy.me, copy.other)}</strong>
@@ -612,7 +730,13 @@ export default function TranslateChat() {
                         </article>
                       </div>
                     );
-                  })
+                  })}
+                {conversation ? null : (
+                  <div className="empty" data-testid="empty">
+                    <div className="empty-ghost" />
+                    <h2 className="empty-title">{copy.emptyTitle}</h2>
+                    <p className="empty-body">{copy.emptyBody}</p>
+                  </div>
                 )}
               </div>
               <form
