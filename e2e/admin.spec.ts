@@ -224,3 +224,75 @@ test("a browser that was away during the clear resets when it opens the group ag
   await a.context.close();
   await b.context.close();
 });
+
+for (const resetSeq of [false, true]) {
+  test(`a browser from before the clear feature drops records older than the clear and keeps receiving (sequence ${resetSeq ? "reset" : "kept"})`, async ({
+    browser,
+  }) => {
+    test.setTimeout(60_000);
+    const relay = createRelay();
+    for (let index = 0; index < 40; index += 1) relay.addMessage("11", `早先的第 ${index + 1} 条`);
+    const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+    const page = await context.newPage();
+    await page.route(RELAY_GLOB, (route) => relay.handle(route));
+    await page.goto(home);
+
+    const stored = (id: string, text: string, createdAt: number, seq: number | null) => ({
+      id,
+      kind: "text",
+      mine: false,
+      text,
+      sourceLang: "zh",
+      translation: "old",
+      targetLang: "zh",
+      status: "ok",
+      sameLanguage: true,
+      createdAt,
+      seq,
+      delivery: "sent",
+      authorName: "chiyu",
+    });
+    const before = Date.now() - 60_000;
+    relay.clearAll({ resetSeq });
+    const clearTime = Date.now();
+    await page.waitForTimeout(20);
+    const after = Date.now();
+    relay.addMessage("11", "清空后的新消息");
+    await page.evaluate(
+      ({ history }) => {
+        localStorage.setItem("wtc_history_g1", JSON.stringify(history));
+        localStorage.setItem("wtc_cursor_g1", "40");
+        localStorage.removeItem("wtc_clear_g1");
+        localStorage.setItem("wtc_tr_lang", "zh");
+        localStorage.setItem("wtc_display_name", "kai");
+        document.cookie = "wtc_group=11; Path=/; SameSite=Lax";
+      },
+      {
+        history: [
+          stored("old-1", "清空前的旧记录一", before, 39),
+          stored("old-2", "清空前的旧记录二", before + 1000, 40),
+          stored("local-after", "清空后才存下的本地记录", after, null),
+        ],
+      },
+    );
+    expect(after).toBeGreaterThan(clearTime);
+
+    await page.reload();
+    await page.getByTestId("ui-confirm").click();
+    await page.getByTestId("name-confirm").click();
+    await expect(page.getByTestId("original").filter({ hasText: "清空后的新消息" })).toHaveCount(1);
+    await expect(page.getByText("清空前的旧记录一")).toHaveCount(0);
+    await expect(page.getByText("清空前的旧记录二")).toHaveCount(0);
+    await expect(page.getByText("清空后才存下的本地记录")).toHaveCount(1);
+
+    relay.addMessage("11", "再来一条");
+    await expect(page.getByTestId("original").filter({ hasText: "再来一条" })).toHaveCount(1);
+    const local = await page.evaluate(() => ({
+      epoch: localStorage.getItem("wtc_clear_g1"),
+      history: localStorage.getItem("wtc_history_g1") ?? "",
+    }));
+    expect(local.epoch).toBe("1");
+    expect(local.history).not.toContain("清空前的旧记录");
+    await context.close();
+  });
+}

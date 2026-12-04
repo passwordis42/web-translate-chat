@@ -147,6 +147,16 @@ export function clearedSince(known: number | null, remote: number | null): boole
   return remote != null && remote !== (known ?? 0);
 }
 
+/**
+ * 这台浏览器没记过清空次数（清空功能上线前就打开过），却发现云端清空过：
+ * 只留下清空时间之后的本地记录。拿不到清空时间就全部清掉。
+ */
+export function keepAfterClear(messages: readonly ChatMessage[], clearedAt: string | null): ChatMessage[] {
+  const cutoff = clearedAt ? Date.parse(clearedAt) : Number.NaN;
+  if (Number.isNaN(cutoff)) return [];
+  return messages.filter((message) => message.createdAt >= cutoff);
+}
+
 /** 每次打开页面都要出现界面语言弹窗，包括已记住群组码、已选过界面语言。 */
 export function shouldShowUiLanguageModal(): boolean {
   return true;

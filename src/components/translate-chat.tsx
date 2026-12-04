@@ -19,6 +19,7 @@ import {
   groupByCode,
   groupById,
   isBlank,
+  keepAfterClear,
   readCodeEntry,
   showsEmptyState,
   mergeRelayMessages,
@@ -319,7 +320,15 @@ export default function TranslateChat() {
         if (stopped || !marked.ok) return;
         if (readCursor(currentGroup.id) == null) {
           saveCursor(currentGroup.id, marked.seq);
-          if (marked.clearEpoch != null) saveClearEpoch(currentGroup.id, marked.clearEpoch);
+          if (marked.clearEpoch != null) {
+            // 没有接收位置却有本地记录（清空功能上线前留下的），也按清空时间去掉旧的。
+            if (readClearEpoch(currentGroup.id) == null && marked.clearEpoch > 0) {
+              const kept = keepAfterClear(loadMessages(currentGroup.id), marked.clearedAt);
+              saveMessages(currentGroup.id, kept);
+              setByGroup((prev) => ({ ...prev, [currentGroup.id]: kept }));
+            }
+            saveClearEpoch(currentGroup.id, marked.clearEpoch);
+          }
         }
         cursor = readCursor(currentGroup.id);
         if (cursor == null) return;
@@ -332,7 +341,10 @@ export default function TranslateChat() {
       // 同时在跑的另一次拉取已经按清空重置过，这一页是按旧位置拉的，丢掉。
       if (readClearEpoch(currentGroup.id) !== knownEpoch) return;
       if (page.clearEpoch != null && clearedSince(knownEpoch, page.clearEpoch)) {
-        resetAfterClear(currentGroup.id, page.clearEpoch);
+        // 记过清空次数的，整群清掉；没记过的（清空功能上线前打开过），按清空时间只去掉之前的记录。
+        const kept =
+          knownEpoch == null ? keepAfterClear(messagesRef.current, page.clearedAt) : [];
+        resetAfterClear(currentGroup.id, page.clearEpoch, kept);
         for (const key of [...joinedKeys.current]) {
           if (key.startsWith(`${currentGroup.id}:`)) {
             joinedKeys.current.delete(key);
@@ -340,7 +352,7 @@ export default function TranslateChat() {
           }
         }
         rejoinGroups.current.add(currentGroup.id);
-        setByGroup((prev) => ({ ...prev, [currentGroup.id]: [] }));
+        setByGroup((prev) => ({ ...prev, [currentGroup.id]: kept }));
         setMembersByGroup((prev) => ({ ...prev, [currentGroup.id]: page.members }));
         void pull();
         return;

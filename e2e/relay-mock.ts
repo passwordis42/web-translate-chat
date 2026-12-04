@@ -34,10 +34,11 @@ export function createRelay(
   const leaveCalls: unknown[] = [];
   let seq = 0;
   let clearEpoch = 0;
+  let clearedAt: string | null = null;
   const rows: Row[] = [];
   const members: MemberRow[] = [];
   const clearCalls: unknown[] = [];
-  const withEpoch = (data: Record<string, unknown>) => (clearSupported ? { ...data, clearEpoch } : data);
+  const withEpoch = (data: Record<string, unknown>) => (clearSupported ? { ...data, clearEpoch, clearedAt } : data);
 
   /** 和云函数一样：删掉五个群的行和成员，序号不重置，清空次数加一。resetSeq 模拟序号被重置的库。 */
   function clearAll(clearOptions: { resetSeq?: boolean } = {}) {
@@ -46,6 +47,21 @@ export function createRelay(
     members.splice(0, members.length);
     translations.clear();
     clearEpoch += 1;
+    clearedAt = new Date().toISOString();
+  }
+
+  /** 直接往云端写一条别人发的消息，用来模拟清空后有人发了新消息。 */
+  function addMessage(groupCode: string, text: string, authorName = "chiyu") {
+    seq += 1;
+    rows.push({
+      seq,
+      id: `seeded-${seq}-${Math.random().toString(36).slice(2, 10)}`,
+      groupCode,
+      text,
+      createdAt: new Date().toISOString(),
+      authorName,
+      kind: "text",
+    });
   }
 
   function memberList(groupCode: string | null, memberId: string | null) {
@@ -127,7 +143,7 @@ export function createRelay(
         return;
       }
       clearAll();
-      await json(200, { ok: true, clearEpoch });
+      await json(200, { ok: true, clearEpoch, clearedAt });
       return;
     }
     if (request.method() === "POST" && path === "/join" && joinSupported) {
@@ -213,5 +229,5 @@ export function createRelay(
     await json(404, { ok: false, error: "not_found" });
   }
 
-  return { handle, rows, members, clearAll, clearCalls, leaveCalls, epoch: () => clearEpoch };
+  return { handle, rows, members, clearAll, addMessage, clearCalls, leaveCalls, epoch: () => clearEpoch };
 }

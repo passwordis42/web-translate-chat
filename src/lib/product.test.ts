@@ -10,6 +10,7 @@ import {
   clearedSince,
   codeMatches,
   isBlank,
+  keepAfterClear,
   mergeRelayMessages,
   normalizeStored,
   parseModelContent,
@@ -87,6 +88,19 @@ describe("admin code and clears", () => {
     assert.equal(clearedSince(null, 1), true);
     assert.equal(clearedSince(1, 1), false);
     assert.equal(clearedSince(1, 2), true);
+  });
+
+  it("without a stored clear count, drops only local records from before the clear time", () => {
+    const clearedAt = "2026-12-04T22:40:00.000Z";
+    const at = Date.parse(clearedAt);
+    const list = [
+      { ...sample, id: "old", createdAt: at - 1 },
+      { ...sample, id: "same", createdAt: at },
+      { ...sample, id: "new", createdAt: at + 5000 },
+    ];
+    assert.deepEqual(keepAfterClear(list, clearedAt).map((item) => item.id), ["same", "new"]);
+    assert.deepEqual(keepAfterClear(list, null), []);
+    assert.deepEqual(keepAfterClear(list, "not a time"), []);
   });
 });
 
