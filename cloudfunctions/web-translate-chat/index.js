@@ -18,6 +18,7 @@ const {
   validateGroupCode,
   validateLang,
 } = require("./logic");
+const { notifyGroup, runEventStream } = require("./events");
 
 const QWEN_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions";
 const QWEN_MODEL = "qwen3.8-flash";
@@ -243,6 +244,64 @@ async function handlePoll(res, url) {
   );
 }
 
+/** 推送流：先补发 after 之后的消息，再盯着这个群的新行，有就推。只读，不带 memberId 时不写任何东西。 */
+async function handleEvents(req, res, url) {
+  const groupCode = url.searchParams.get("groupCode");
+  const targetLang = url.searchParams.get("targetLang") || "";
+  const after = Number(url.searchParams.get("after"));
+  if (!validateGroupCode(groupCode) || !Number.isInteger(after) || after < 0) {
+    sendJson(res, 400, { ok: false, error: "bad_query" });
+    return;
+  }
+  const memberId = normalizeId(url.searchParams.get("memberId"));
+  const db = database();
+  if (memberId) await touchMember(db, groupCode, memberId);
+  let closed = false;
+  req.on("close", () => {
+    closed = true;
+  });
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream; charset=utf-8",
+    "Cache-Control": "no-cache, no-transform",
+    "Connection": "keep-alive",
+    "X-Accel-Buffering": "no",
+    ...CORS_HEADERS,
+  });
+  if (typeof res.flushHeaders === "function") res.flushHeaders();
+  try {
+    await runEventStream({
+      groupCode,
+      after,
+      write: (chunk) => res.write(chunk),
+      isClosed: () => closed || res.writableEnded,
+      readRows: async (cursor) => {
+        const { data, error } = await db
+          .from("chat_messages")
+          .select(MESSAGE_COLUMNS)
+          .eq("group_code", groupCode)
+          .gt("seq", cursor)
+          .order("seq", { ascending: true })
+          .limit(50);
+        if (error) throw error;
+        const rows = data || [];
+        const translations = await loadTranslations(
+          db,
+          rows.filter((row) => row.kind !== "join").map((row) => row.id),
+          targetLang,
+        );
+        return rows.map((row) => toMessage(row, translations.get(row.id) || null));
+      },
+      readState: async () => {
+        const members = await loadMembers(db, groupCode, memberId);
+        return withClearState({ members }, await clearStateOrNull(db));
+      },
+    });
+  } catch {
+    // 网页收到断开后会补拉并重连。
+  }
+  if (!res.writableEnded) res.end();
+}
+
 async function handleJoin(res, body) {
   const groupCode = body.groupCode;
   const memberId = normalizeId(body.memberId);
@@ -294,6 +353,7 @@ async function handleJoin(res, body) {
         .select(MESSAGE_COLUMNS);
       if (insertError) throw insertError;
       notice = inserted && inserted[0] ? toMessage(inserted[0], null) : null;
+      notifyGroup(groupCode);
     }
   }
   const members = await loadMembers(db, groupCode, memberId);
@@ -351,6 +411,7 @@ async function handleSend(res, body) {
   if (insertError) throw insertError;
   const row = inserted && inserted[0];
   if (!row) throw new Error("insert_empty");
+  notifyGroup(groupCode);
   sendJson(res, 200, { ok: true, duplicate: false, message: toMessage(row, null) });
 }
 
@@ -495,6 +556,10 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "GET" && path === "/cursor") {
       await handleCursor(res, url.searchParams.get("groupCode"));
+      return;
+    }
+    if (req.method === "GET" && path === "/events") {
+      await handleEvents(req, res, url);
       return;
     }
     if (req.method === "GET" && path === "/messages") {
