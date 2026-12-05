@@ -1,17 +1,28 @@
 const assert = require("node:assert/strict");
 const { describe, it } = require("node:test");
+const fs = require("node:fs");
+const path = require("node:path");
 const {
+  COMMON_EMOJI,
+  QUICK_REACTIONS,
   announcesJoin,
   clearEpochOf,
   clearedAtOf,
   decideJoin,
   decideSend,
+  isCommonEmoji,
+  isEmojiOnly,
+  isUniqueViolation,
+  maskEmoji,
+  missingRelation,
   normalizeId,
   normalizeName,
   normalizeText,
   parseModelContent,
+  restoreEmoji,
   retentionCutoff,
   routePath,
+  summarizeReactions,
   validateAdminCode,
   validateGroupCode,
   validateLang,
@@ -61,6 +72,7 @@ describe("relay rules", () => {
     assert.equal(normalizeText("   "), null);
     assert.equal(routePath("/web-translate-chat/messages"), "/messages");
     assert.equal(routePath("/messages"), "/messages");
+    assert.equal(routePath("/web-translate-chat/reactions"), "/reactions");
     assert.equal(routePath("/web-translate-chat"), "/");
   });
 
@@ -80,6 +92,76 @@ describe("relay rules", () => {
     assert.equal(clearEpochOf([]), 0);
     assert.equal(clearEpochOf(null), 0);
     assert.equal(clearEpochOf([{ id: "7" }]), 7);
+  });
+
+  it("allows exactly the common 20 emoji and the fixed quick 6", () => {
+    assert.deepEqual(COMMON_EMOJI, ["😀", "😂", "🥰", "😍", "😊", "🤔", "😅", "😢", "😮", "👍", "👎", "👏", "🙏", "❤️", "💕", "🎉", "✨", "🔥", "👋", "🌸"]);
+    assert.equal(COMMON_EMOJI[13], "\u2764\uFE0F");
+    assert.deepEqual(QUICK_REACTIONS, ["👍", "❤️", "😂", "😮", "😢", "🎉"]);
+    for (const emoji of QUICK_REACTIONS) assert.equal(isCommonEmoji(emoji), true);
+    assert.equal(isCommonEmoji("🥳"), false);
+    assert.equal(isCommonEmoji("👍👍"), false);
+    assert.equal(isCommonEmoji("❤"), false);
+  });
+
+  it("skips translation for emoji-only text and hides emoji code points from the model", () => {
+    assert.equal(isEmojiOnly("🎉✨"), true);
+    assert.equal(isEmojiOnly("🎉 ✨"), true);
+    assert.equal(isEmojiOnly("🎉🥳✨"), true);
+    assert.equal(isEmojiOnly("吃饭了没有 😊"), false);
+    assert.equal(isEmojiOnly("   "), false);
+    const masked = maskEmoji("吃饭了没有 😊");
+    assert.equal(masked.tokens[0], "😊");
+    assert.equal(masked.masked.includes("😊"), false);
+    assert.equal(isEmojiOnly(masked.masked), false);
+    assert.equal(maskEmoji("🎉✨"), null);
+    assert.equal(restoreEmoji("Have you eaten yet ⟦0⟧", ["😊"]), "Have you eaten yet 😊");
+    assert.equal(restoreEmoji("Have you eaten yet", ["😊"]), "Have you eaten yet😊");
+  });
+
+  it("counts reactions and marks the caller, dropping an emoji outside the common set", () => {
+    const rows = [
+      { message_id: "m1", emoji: "❤️", member_id: "aaa", created_at: "2026-12-05T01:00:00.000Z" },
+      { message_id: "m1", emoji: "👍", member_id: "bbb", created_at: "2026-12-05T01:00:01.000Z" },
+      { message_id: "m1", emoji: "❤️", member_id: "bbb", created_at: "2026-12-05T01:00:02.000Z" },
+      { message_id: "m1", emoji: "🥳", member_id: "aaa", created_at: "2026-12-05T01:00:03.000Z" },
+      { message_id: "m2", emoji: "😂", member_id: "aaa", created_at: "2026-12-05T01:00:04.000Z" },
+    ];
+    const summary = summarizeReactions(rows, "aaa");
+    assert.deepEqual(summary, [
+      {
+        messageId: "m1",
+        reactions: [
+          { emoji: "❤️", count: 2, me: true },
+          { emoji: "👍", count: 1, me: false },
+        ],
+      },
+      { messageId: "m2", reactions: [{ emoji: "😂", count: 1, me: true }] },
+    ]);
+  });
+
+  it("recognises a missing reactions table and a unique conflict", () => {
+    assert.equal(missingRelation({ code: "42P01", message: 'relation "chat_reactions" does not exist' }, "chat_reactions"), true);
+    assert.equal(missingRelation({ code: "PGRST205", message: "Could not find the table chat_reactions" }, "chat_reactions"), true);
+    assert.equal(missingRelation({ code: "42703", message: "column does not exist" }, "chat_reactions"), false);
+    assert.equal(isUniqueViolation({ code: "23505", message: "duplicate key value" }), true);
+    assert.equal(isUniqueViolation({ message: "insert failed" }), false);
+  });
+
+  it("leaves reactions in place when someone leaves, and clears them with the admin wipe", () => {
+    const src = fs.readFileSync(path.join(__dirname, "index.js"), "utf8");
+    const leave = src.slice(src.indexOf("async function handleLeave"), src.indexOf("async function handleSend"));
+    const clear = src.slice(src.indexOf("async function handleAdminClear"), src.indexOf("async function callQwen"));
+    const deleter = src.slice(src.indexOf("async function deleteReactions"), src.indexOf("function reactionsOn"));
+    assert.equal(leave.includes("chat_reactions"), false);
+    assert.equal(leave.includes("deleteReactions"), false);
+    assert.match(clear, /deleteReactions/);
+    assert.match(deleter, /chat_reactions/);
+    const sql = fs.readFileSync(path.join(__dirname, "migrations", "20261205031800_chat_reactions.sql"), "utf8");
+    assert.match(sql, /CREATE TABLE IF NOT EXISTS chat_reactions/);
+    assert.match(sql, /PRIMARY KEY \(message_id, member_id, emoji\)/);
+    assert.match("20261205031800_chat_reactions.sql", /^[a-z0-9_]+\.sql$/);
+    assert.match("20261205031800_chat_reactions.sql", /^\d{14}_[a-z_]+\.sql$/);
   });
 
   it("reads the latest clear time, null before any clear", () => {

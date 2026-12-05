@@ -11,9 +11,16 @@ const {
   normalizeId,
   normalizeName,
   normalizeText,
+  isCommonEmoji,
+  isEmojiOnly,
+  isUniqueViolation,
+  maskEmoji,
+  missingRelation,
   parseModelContent,
+  restoreEmoji,
   retentionCutoff,
   routePath,
+  summarizeReactions,
   validateAdminCode,
   validateGroupCode,
   validateLang,
@@ -78,7 +85,7 @@ function readJson(req) {
   });
 }
 
-function toMessage(row, translation) {
+function toMessage(row, translation, reactions) {
   return {
     id: row.id,
     seq: Number(row.seq),
@@ -86,6 +93,7 @@ function toMessage(row, translation) {
     createdAt: row.created_at,
     authorName: row.sender_name || null,
     kind: row.kind === "join" ? "join" : "text",
+    reactions: Array.isArray(reactions) ? reactions : [],
     translation: translation
       ? {
           status: translation.status,
@@ -110,8 +118,41 @@ async function purgeExpired(db) {
   if (ids.length === 0) return;
   const { error: translationError } = await db.from("chat_translations").delete().in("message_id", ids);
   if (translationError) throw translationError;
+  await deleteReactions(db, (query) => query.in("message_id", ids));
   const { error: messageError } = await db.from("chat_messages").delete().in("id", ids);
   if (messageError) throw messageError;
+}
+
+/** 反应表还没建时当作没有反应，收发和推送照常。别的数据库错误仍抛出去。 */
+async function loadReactionRows(db, groupCode) {
+  try {
+    const { data, error } = await db
+      .from("chat_reactions")
+      .select("message_id,emoji,member_id,created_at")
+      .eq("group_code", groupCode)
+      .order("created_at", { ascending: true })
+      .limit(5000);
+    if (error) throw error;
+    return data || [];
+  } catch (error) {
+    if (missingRelation(error, "chat_reactions")) return null;
+    throw error;
+  }
+}
+
+async function deleteReactions(db, apply) {
+  try {
+    const { error } = await apply(db.from("chat_reactions").delete());
+    if (error) throw error;
+  } catch (error) {
+    if (!missingRelation(error, "chat_reactions")) throw error;
+  }
+}
+
+function reactionsOn(summary, messageId) {
+  if (!summary) return [];
+  const found = summary.find((item) => item.messageId === messageId);
+  return found ? found.reactions : [];
 }
 
 async function purgeMembers(db) {
@@ -228,6 +269,8 @@ async function handlePoll(res, url) {
     rows.filter((row) => row.kind !== "join").map((row) => row.id),
     targetLang,
   );
+  const reactionRows = await loadReactionRows(db, groupCode);
+  const summary = reactionRows == null ? null : summarizeReactions(reactionRows, memberId);
   const members = await loadMembers(db, groupCode, memberId);
   const clearState = await clearStateOrNull(db);
   sendJson(
@@ -236,7 +279,7 @@ async function handlePoll(res, url) {
     withClearState(
       {
         ok: true,
-        messages: rows.map((row) => toMessage(row, translations.get(row.id) || null)),
+        messages: rows.map((row) => toMessage(row, translations.get(row.id) || null, reactionsOn(summary, row.id))),
         members,
       },
       clearState,
@@ -256,6 +299,15 @@ async function handleEvents(req, res, url) {
   const memberId = normalizeId(url.searchParams.get("memberId"));
   const db = database();
   if (memberId) await touchMember(db, groupCode, memberId);
+  let reactionCache = null;
+  let reactionCacheAt = 0;
+  async function cachedReactionRows() {
+    const now = Date.now();
+    if (reactionCacheAt && now - reactionCacheAt < 200) return reactionCache;
+    reactionCacheAt = now;
+    reactionCache = await loadReactionRows(db, groupCode);
+    return reactionCache;
+  }
   let closed = false;
   req.on("close", () => {
     closed = true;
@@ -289,7 +341,34 @@ async function handleEvents(req, res, url) {
           rows.filter((row) => row.kind !== "join").map((row) => row.id),
           targetLang,
         );
-        return rows.map((row) => toMessage(row, translations.get(row.id) || null));
+        const reactionRows = await cachedReactionRows();
+        const summary = reactionRows == null ? null : summarizeReactions(reactionRows, memberId);
+        return rows.map((row) => toMessage(row, translations.get(row.id) || null, reactionsOn(summary, row.id)));
+      },
+      readReactions: async (full) => {
+        const reactionRows = await cachedReactionRows();
+        if (reactionRows == null) return null;
+        const summary = summarizeReactions(reactionRows, memberId);
+        if (!full) return summary;
+        const { data, error } = await db
+          .from("chat_messages")
+          .select("id,kind")
+          .eq("group_code", groupCode)
+          .order("seq", { ascending: false })
+          .limit(60);
+        if (error) throw error;
+        const byId = new Map(summary.map((item) => [item.messageId, item.reactions]));
+        const list = [];
+        const seen = new Set();
+        for (const row of data || []) {
+          if (row.kind === "join") continue;
+          seen.add(row.id);
+          list.push({ messageId: row.id, reactions: byId.get(row.id) || [] });
+        }
+        for (const item of summary) {
+          if (!seen.has(item.messageId)) list.push(item);
+        }
+        return list;
       },
       readState: async () => {
         const members = await loadMembers(db, groupCode, memberId);
@@ -362,7 +441,7 @@ async function handleJoin(res, body) {
 
 /**
  * 退出群：只删这名成员在 chat_members 里的一行，别人下次轮询时成员条里就没有他。
- * 不写「某某已退出」，不动聊天消息。
+ * 不写「某某已退出」，不动聊天消息，也不删别人已经看见的反应。
  */
 async function handleLeave(res, body) {
   const groupCode = body.groupCode ?? body.group_code;
@@ -412,11 +491,81 @@ async function handleSend(res, body) {
   const row = inserted && inserted[0];
   if (!row) throw new Error("insert_empty");
   notifyGroup(groupCode);
-  sendJson(res, 200, { ok: true, duplicate: false, message: toMessage(row, null) });
+  sendJson(res, 200, { ok: true, duplicate: false, message: toMessage(row, null, []) });
 }
 
 /**
- * 一次清掉五个群的消息、进群提示、译文和成员，再记一次清空。
+ * 给已发出的文字消息加一枚反应，或取消自己的同一枚。
+ * 只接受常用 20 枚。进群提示不能反应。反应不是一条新消息。
+ * 写完叫醒这个实例上的推送流，别的实例靠下一拍查库看到。
+ */
+async function handleReact(res, body) {
+  const groupCode = body.groupCode ?? body.group_code;
+  const messageId = normalizeId(body.messageId ?? body.message_id);
+  const memberId = normalizeId(body.memberId ?? body.member_id);
+  const emoji = body.emoji;
+  if (!validateGroupCode(groupCode) || !messageId || !memberId || !isCommonEmoji(emoji)) {
+    sendJson(res, 400, { ok: false, error: "bad_reaction" });
+    return;
+  }
+  const db = database();
+  const { data: rows, error } = await db
+    .from("chat_messages")
+    .select("id,kind,group_code")
+    .eq("id", messageId)
+    .limit(1);
+  if (error) throw error;
+  const row = rows && rows[0];
+  if (!row || row.group_code !== groupCode) {
+    sendJson(res, 404, { ok: false, error: "not_found" });
+    return;
+  }
+  if (row.kind === "join") {
+    sendJson(res, 400, { ok: false, error: "not_reactable" });
+    return;
+  }
+  const { data: existingRows, error: existingError } = await db
+    .from("chat_reactions")
+    .select("message_id")
+    .eq("message_id", messageId)
+    .eq("member_id", memberId)
+    .eq("emoji", emoji)
+    .limit(1);
+  if (existingError) throw existingError;
+  if (existingRows && existingRows[0]) {
+    const { error: deleteError } = await db
+      .from("chat_reactions")
+      .delete()
+      .eq("message_id", messageId)
+      .eq("member_id", memberId)
+      .eq("emoji", emoji);
+    if (deleteError) throw deleteError;
+  } else {
+    const { error: insertError } = await db.from("chat_reactions").insert({
+      message_id: messageId,
+      group_code: groupCode,
+      emoji,
+      member_id: memberId,
+    });
+    if (insertError) {
+      if (!isUniqueViolation(insertError)) throw insertError;
+      const { error: deleteError } = await db
+        .from("chat_reactions")
+        .delete()
+        .eq("message_id", messageId)
+        .eq("member_id", memberId)
+        .eq("emoji", emoji);
+      if (deleteError) throw deleteError;
+    }
+  }
+  notifyGroup(groupCode);
+  const reactionRows = await loadReactionRows(db, groupCode);
+  const summary = reactionRows == null ? [] : summarizeReactions(reactionRows, memberId);
+  sendJson(res, 200, { ok: true, reactions: reactionsOn(summary, messageId) });
+}
+
+/**
+ * 一次清掉五个群的消息、进群提示、译文、反应和成员，再记一次清空。
  * 序号不重置：清空后新消息的序号接着往上走。网页看到清空次数变了，就把自己的接收位置归零重拉。
  * 先读清空次数，清空表不存在就在删数据之前报错。
  */
@@ -430,6 +579,7 @@ async function handleAdminClear(res, body) {
   const groups = [...GROUP_CODES];
   const { error: translationError } = await db.from("chat_translations").delete().neq("message_id", "");
   if (translationError) throw translationError;
+  await deleteReactions(db, (query) => query.in("group_code", groups));
   const { error: messageError } = await db.from("chat_messages").delete().in("group_code", groups);
   if (messageError) throw messageError;
   const { error: memberError } = await db.from("chat_members").delete().in("group_code", groups);
@@ -465,6 +615,7 @@ async function callQwen(text, targetLang) {
             `Target language: ${targetName}.`,
             'Detect the source language as exactly one of: "zh", "ja", "en".',
             "If the message is already in the target language, set translation to the original text unchanged.",
+            "Keep tokens like ⟦0⟧ unchanged and in the same place. Do not translate or drop them.",
             'Return only JSON: {"sourceLang":"zh","translation":"..."}',
             "No markdown and no extra words.",
           ].join(" "),
@@ -505,18 +656,33 @@ async function handleTranslate(res, body) {
     sendJson(res, 400, { ok: false, error: "not_translatable" });
     return;
   }
-  const parsed = await callQwen(row.body, targetLang);
-  const record = parsed.ok
-    ? {
+  const prepared = isEmojiOnly(row.body) ? null : maskEmoji(row.body);
+  let record;
+  if (!prepared) {
+    record = {
+      message_id: id,
+      target_lang: targetLang,
+      status: "ok",
+      translation: row.body,
+      source_lang: "unknown",
+      same_language: true,
+      updated_at: new Date().toISOString(),
+    };
+  } else {
+    const parsed = await callQwen(prepared.masked, targetLang);
+    if (parsed.ok) {
+      const translation = restoreEmoji(parsed.translation, prepared.tokens);
+      record = {
         message_id: id,
         target_lang: targetLang,
         status: "ok",
-        translation: parsed.translation,
+        translation,
         source_lang: parsed.sourceLang,
-        same_language: parsed.sameLanguage,
+        same_language: parsed.sourceLang === targetLang || translation.trim() === row.body.trim(),
         updated_at: new Date().toISOString(),
-      }
-    : {
+      };
+    } else {
+      record = {
         message_id: id,
         target_lang: targetLang,
         status: "failed",
@@ -525,19 +691,27 @@ async function handleTranslate(res, body) {
         same_language: false,
         updated_at: new Date().toISOString(),
       };
+    }
+  }
   const { error: upsertError } = await db.from("chat_translations").upsert(record, {
     onConflict: "message_id,target_lang",
   });
   if (upsertError) throw upsertError;
+  const reactionRows = await loadReactionRows(db, groupCode);
+  const summary = reactionRows == null ? null : summarizeReactions(reactionRows, null);
   sendJson(res, 200, {
     ok: true,
-    message: toMessage(row, {
-      status: record.status,
-      translation: record.translation,
-      source_lang: record.source_lang,
-      same_language: record.same_language,
-      target_lang: targetLang,
-    }),
+    message: toMessage(
+      row,
+      {
+        status: record.status,
+        translation: record.translation,
+        source_lang: record.source_lang,
+        same_language: record.same_language,
+        target_lang: targetLang,
+      },
+      reactionsOn(summary, id),
+    ),
   });
 }
 
@@ -566,7 +740,10 @@ const server = http.createServer(async (req, res) => {
       await handlePoll(res, url);
       return;
     }
-    if (req.method === "POST" && (path === "/messages" || path === "/translate" || path === "/join" || path === "/leave" || path === "/admin/clear")) {
+    if (
+      req.method === "POST" &&
+      (path === "/messages" || path === "/translate" || path === "/join" || path === "/leave" || path === "/reactions" || path === "/admin/clear")
+    ) {
       const body = await readJson(req);
       if (!body || typeof body !== "object") {
         sendJson(res, 400, { ok: false, error: "bad_json" });
@@ -575,6 +752,7 @@ const server = http.createServer(async (req, res) => {
       if (path === "/messages") await handleSend(res, body);
       else if (path === "/join") await handleJoin(res, body);
       else if (path === "/leave") await handleLeave(res, body);
+      else if (path === "/reactions") await handleReact(res, body);
       else if (path === "/admin/clear") await handleAdminClear(res, body);
       else await handleTranslate(res, body);
       return;

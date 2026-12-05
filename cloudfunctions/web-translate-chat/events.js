@@ -45,14 +45,47 @@ function frame(event, data, id) {
 }
 
 /**
+ * 反应快照前后对比。initial 为真时把这一份整表推出去（含空数组，用来清掉离线期间撤掉的反应）。
+ * 之后只推有变化的消息。previous 只留还有反应的消息，空的不再占位。
+ */
+function takeReactionEvents(previous, snapshot, initial) {
+  const events = [];
+  const next = new Map();
+  const source = new Map();
+  for (const item of snapshot || []) {
+    if (!item || typeof item.messageId !== "string" || !Array.isArray(item.reactions)) continue;
+    next.set(item.messageId, JSON.stringify(item.reactions));
+    source.set(item.messageId, item.reactions);
+  }
+  if (initial) {
+    for (const [messageId, reactions] of source) events.push({ messageId, reactions });
+  } else {
+    const ids = new Set([...previous.keys(), ...next.keys()]);
+    for (const messageId of ids) {
+      const before = previous.get(messageId) ?? "[]";
+      const after = next.get(messageId) ?? "[]";
+      if (before !== after) events.push({ messageId, reactions: source.get(messageId) ?? [] });
+    }
+  }
+  const compact = new Map();
+  for (const [messageId, json] of next) {
+    if (json !== "[]") compact.set(messageId, json);
+  }
+  return { events, previous: compact };
+}
+
+/**
  * readRows(after) 返回这个群序号大于 after 的消息（已转成网页格式，按序号升序）；
  * readState() 返回 { members, clearEpoch, clearedAt }。
+ * readReactions(full) 可选。full 为真时带上最近消息的空反应，方便刚连上的页面补齐；
+ * 返回 null 表示反应表还不存在，这一拍跳过，不把流打断。
  */
 async function runEventStream({
   groupCode,
   after,
   readRows,
   readState,
+  readReactions,
   write,
   isClosed,
   now = Date.now,
@@ -67,6 +100,8 @@ async function runEventStream({
   let stateAt = -Infinity;
   let pingAt = startedAt;
   let queryMs = 0;
+  let reactionPrevious = new Map();
+  let reactionInitial = true;
   write(`retry: 1000\n\n${frame("ready", { after: cursor, tickMs, streamMs })}`);
   while (!isClosed() && now() - startedAt < streamMs) {
     if (now() - stateAt >= stateMs) {
@@ -85,8 +120,22 @@ async function runEventStream({
     if (rows.length > 0) {
       cursor = Math.max(cursor, ...rows.map((row) => row.seq));
       write(frame("messages", { messages: rows }, cursor));
-      continue;
     }
+    if (typeof readReactions === "function") {
+      let snapshot = null;
+      try {
+        snapshot = await readReactions(reactionInitial);
+      } catch {
+        snapshot = null;
+      }
+      if (Array.isArray(snapshot)) {
+        const diff = takeReactionEvents(reactionPrevious, snapshot, reactionInitial);
+        reactionInitial = false;
+        reactionPrevious = diff.previous;
+        for (const item of diff.events) write(frame("reactions", item));
+      }
+    }
+    if (rows.length > 0) continue;
     if (now() - pingAt >= pingMs) {
       pingAt = now();
       write(frame("ping", { t: new Date(pingAt).toISOString(), queryMs }));
@@ -97,4 +146,4 @@ async function runEventStream({
   return cursor;
 }
 
-module.exports = { STREAM_MS, TICK_MS, frame, notifyGroup, runEventStream, waitForChange };
+module.exports = { STREAM_MS, TICK_MS, frame, notifyGroup, runEventStream, takeReactionEvents, waitForChange };

@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { describe, it } = require("node:test");
-const { notifyGroup, runEventStream } = require("./events");
+const { notifyGroup, runEventStream, takeReactionEvents } = require("./events");
 
 function fakeGroup() {
   const rows = [];
@@ -74,6 +74,42 @@ describe("event stream", () => {
     const delay = out.events("messages")[0].at - sentAt;
     await done;
     assert.ok(delay < 60, `pushed after ${delay} ms`);
+  });
+
+  it("diffs reaction snapshots without inventing a chat message", () => {
+    const first = takeReactionEvents(new Map(), [{ messageId: "m1", reactions: [{ emoji: "👍", count: 1, me: false }] }], true);
+    assert.deepEqual(first.events, [{ messageId: "m1", reactions: [{ emoji: "👍", count: 1, me: false }] }]);
+    const second = takeReactionEvents(first.previous, [{ messageId: "m1", reactions: [] }], false);
+    assert.deepEqual(second.events, [{ messageId: "m1", reactions: [] }]);
+    const third = takeReactionEvents(second.previous, [], false);
+    assert.deepEqual(third.events, []);
+  });
+
+  it("pushes a reaction change on its own, without waiting for a new message", async () => {
+    let snapshot = [{ messageId: "m1", reactions: [{ emoji: "❤️", count: 1, me: true }] }];
+    const out = collect();
+    const done = runEventStream({
+      groupCode: "55",
+      after: 0,
+      readRows: async () => [],
+      readState: async () => ({ members: [], clearEpoch: 0, clearedAt: null }),
+      readReactions: async () => snapshot,
+      write: out.write,
+      isClosed: () => false,
+      streamMs: 900,
+    });
+    while (out.events("reactions").length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    const sentAt = Date.now();
+    snapshot = [{ messageId: "m1", reactions: [{ emoji: "❤️", count: 2, me: true }] }];
+    notifyGroup("55");
+    while (out.events("reactions").length < 2) await new Promise((resolve) => setTimeout(resolve, 5));
+    const delay = out.events("reactions")[1].at - sentAt;
+    await done;
+    assert.ok(delay < 400, `reaction pushed after ${delay} ms`);
+    const body = JSON.parse(out.events("reactions")[1].block.split("data: ")[1]);
+    assert.equal(body.messageId, "m1");
+    assert.equal(body.reactions[0].count, 2);
+    assert.equal(out.events("messages").length, 0);
   });
 
   it("stops quietly when the page goes away", async () => {

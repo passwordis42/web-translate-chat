@@ -36,7 +36,11 @@ export type ChatMessage = {
   authorName: string | null;
   /** join 是进群提示：正文是进入者的名称，不翻译，不算对话。 */
   kind: MessageKind;
+  /** 已发出的文字消息下的反应芯片。没有这一项表示还没同步过。 */
+  reactions?: Reaction[];
 };
+
+export type Reaction = { emoji: string; count: number; me: boolean };
 
 export type MessageKind = "text" | "join";
 
@@ -58,6 +62,8 @@ export type RemoteMessage = {
   translation: RemoteTranslation | null;
   authorName?: string | null;
   kind?: MessageKind;
+  /** 缺省表示旧云函数没带反应，合并时保留本地的。空数组表示云端确实没有。 */
+  reactions?: Reaction[];
 };
 
 export const APP_NAME = "kai和chiyu 的专属翻译器";
@@ -70,9 +76,15 @@ export const APP_NAMES = {
 } as const;
 
 export function shouldRequestTranslation(
-  message: Pick<ChatMessage, "mine" | "delivery" | "status" | "kind">,
+  message: Pick<ChatMessage, "mine" | "delivery" | "status" | "kind" | "text">,
 ): boolean {
-  return message.kind !== "join" && !message.mine && message.delivery === "sent" && message.status === "pending";
+  return (
+    message.kind !== "join" &&
+    !message.mine &&
+    message.delivery === "sent" &&
+    message.status === "pending" &&
+    !isEmojiOnly(message.text)
+  );
 }
 
 /**
@@ -96,6 +108,9 @@ export function speakerName(
 export function messagesForViewerLanguage(messages: ChatMessage[], lang: Lang): ChatMessage[] {
   return messages.map((message) => {
     if (message.kind === "join") return message;
+    if (isEmojiOnly(message.text)) {
+      return { ...message, targetLang: lang, status: "ok", translation: null, sameLanguage: false };
+    }
     if (message.mine) {
       if (!message.translation && message.status !== "pending") return message;
       return { ...message, translation: null, status: "ok", sameLanguage: false };
@@ -171,6 +186,99 @@ export function shouldShowUiLanguageModal(): boolean {
 
 export function isBlank(text: string): boolean {
   return text.trim().length === 0;
+}
+
+/** 输入面板和反应「更多」共用的 20 枚。顺序即网格从左到右、从上到下。 */
+export const COMMON_EMOJI = [
+  "😀",
+  "😂",
+  "🥰",
+  "😍",
+  "😊",
+  "🤔",
+  "😅",
+  "😢",
+  "😮",
+  "👍",
+  "👎",
+  "👏",
+  "🙏",
+  "❤️",
+  "💕",
+  "🎉",
+  "✨",
+  "🔥",
+  "👋",
+  "🌸",
+] as const;
+
+/** 快捷反应条上的 6 枚，顺序固定。 */
+export const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🎉"] as const;
+
+const COMMON_EMOJI_SET = new Set<string>(COMMON_EMOJI);
+
+export function isCommonEmoji(emoji: string): boolean {
+  return COMMON_EMOJI_SET.has(emoji);
+}
+
+function emojiPattern(): RegExp {
+  return /\p{Extended_Pictographic}(?:\uFE0F|\uFE0E|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\uFE0E|\p{Emoji_Modifier})?)*/gu;
+}
+
+/** 去掉空白后只剩表情才算纯表情。常用集以外的 Unicode 表情也算，这样不送去翻译。 */
+export function isEmojiOnly(text: string): boolean {
+  const compact = text.replace(/\s+/g, "");
+  if (!compact) return false;
+  return compact.replace(emojiPattern(), "").length === 0;
+}
+
+/** 译之前把表情换成占位。纯表情返回 null，整段跳过翻译。 */
+export function maskEmoji(text: string): { masked: string; tokens: string[] } | null {
+  if (isEmojiOnly(text)) return null;
+  const tokens: string[] = [];
+  const masked = text.replace(emojiPattern(), (match) => {
+    const token = `⟦${tokens.length}⟧`;
+    tokens.push(match);
+    return token;
+  });
+  return { masked, tokens };
+}
+
+/** 模型若丢掉占位，把表情补在末尾。 */
+export function restoreEmoji(text: string, tokens: readonly string[]): string {
+  let out = text;
+  const missing: string[] = [];
+  tokens.forEach((emoji, index) => {
+    const token = `⟦${index}⟧`;
+    if (out.includes(token)) out = out.split(token).join(emoji);
+    else missing.push(emoji);
+  });
+  return missing.length ? `${out}${missing.join("")}` : out;
+}
+
+export function normalizeReactions(value: unknown): Reaction[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const row = item as Partial<Reaction>;
+    if (typeof row.emoji !== "string" || !isCommonEmoji(row.emoji)) return [];
+    if (typeof row.count !== "number" || !Number.isInteger(row.count) || row.count < 1) return [];
+    return [{ emoji: row.emoji, count: row.count, me: row.me === true }];
+  });
+}
+
+/** 自己再点同一枚就撤掉；没点过就加上。人数到 0 时这枚芯片消失。 */
+export function applyReactionToggle(reactions: readonly Reaction[], emoji: string): Reaction[] {
+  const current = reactions.find((item) => item.emoji === emoji);
+  if (current?.me) {
+    return reactions.flatMap((item) => {
+      if (item.emoji !== emoji) return [item];
+      if (item.count <= 1) return [];
+      return [{ ...item, count: item.count - 1, me: false }];
+    });
+  }
+  if (current) return reactions.map((item) => (item.emoji === emoji ? { ...item, count: item.count + 1, me: true } : item));
+  return [...reactions, { emoji, count: 1, me: true }];
 }
 
 export function isLang(value: unknown): value is Lang {
@@ -269,7 +377,8 @@ function finishStored(message: ChatMessage): ChatMessage {
   const seq = typeof message.seq === "number" ? message.seq : null;
   const authorName = typeof message.authorName === "string" && message.authorName.trim() ? message.authorName.trim() : null;
   const kind: MessageKind = message.kind === "join" ? "join" : "text";
-  const next: ChatMessage = { ...message, delivery, seq, authorName, kind };
+  const reactions = normalizeReactions(message.reactions);
+  const next: ChatMessage = { ...message, delivery, seq, authorName, kind, reactions };
   if (kind === "join") return { ...next, delivery: "sent", status: "ok", translation: null };
   if (next.delivery === "sending") {
     return { ...next, delivery: "send_failed" };
@@ -290,7 +399,7 @@ function viewedTranslation(item: RemoteMessage, viewerLang: Lang, mine: boolean)
   ChatMessage,
   "targetLang" | "status" | "translation" | "sourceLang" | "sameLanguage"
 > {
-  if (mine || item.kind === "join") {
+  if (mine || item.kind === "join" || isEmojiOnly(item.text)) {
     return {
       targetLang: viewerLang,
       status: "ok",
@@ -341,6 +450,15 @@ export function mergeRelayMessages(
     const viewed = viewedTranslation(item, viewerLang, mine);
     const authorName = item.authorName?.trim() || current?.authorName || null;
     const kind: MessageKind = item.kind === "join" ? "join" : "text";
+    // 刚发出的消息会被推送再送一次，那时反应往往还是空的。空数组不能把本地已经点上的反应冲掉。
+    // 真的取消走单独的 reactions 事件，那里直接写最终数组。
+    const incomingReactions = Array.isArray(item.reactions) ? normalizeReactions(item.reactions) : null;
+    const reactions =
+      incomingReactions == null
+        ? (current?.reactions ?? [])
+        : current && incomingReactions.length === 0 && (current.reactions?.length ?? 0) > 0
+          ? (current.reactions ?? [])
+          : incomingReactions;
     if (!current) {
       byId.set(item.id, {
         id: item.id,
@@ -351,6 +469,7 @@ export function mergeRelayMessages(
         delivery: "sent",
         authorName,
         kind,
+        reactions,
         ...viewed,
       });
       continue;
@@ -364,6 +483,7 @@ export function mergeRelayMessages(
       createdAt: Number.isNaN(createdAt) ? current.createdAt : createdAt,
       authorName,
       kind,
+      reactions,
       ...viewed,
     });
   }

@@ -1,22 +1,29 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { COPY, GROUP_NAMES, JA_PHRASES, OPTION_LABEL, phrasesFor, translatedLabel } from "./i18n";
+import { COPY, GROUP_NAMES, JA_PHRASES, OPTION_LABEL, emojiName, phrasesFor, reactionLabel, translatedLabel } from "./i18n";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { POLL_INTERVAL_MS, pollDelay } from "./relay";
 import {
   APP_NAME,
   GROUPS,
+  COMMON_EMOJI,
+  QUICK_REACTIONS,
+  applyReactionToggle,
   applyTranslation,
   clearedSince,
   codeMatches,
   isBlank,
+  isEmojiOnly,
   keepAfterClear,
+  maskEmoji,
   mergeRelayMessages,
+  messagesForViewerLanguage,
   normalizeStored,
   parseModelContent,
   readCodeEntry,
   readCodeFromCookie,
+  restoreEmoji,
   shouldRequestTranslation,
   showsEmptyState,
   shouldShowUiLanguageModal,
@@ -382,6 +389,95 @@ describe("public source", () => {
     const qwenHost = ["dashscope", "aliyuncs.com"].join(".");
     assert.equal(blob.includes(qwenHost), false);
     assert.equal(blob.includes(["sk", "-"].join("")), false);
+  });
+});
+
+describe("emoji and reactions", () => {
+  it("uses the approved 20 emoji and the quick 6", () => {
+    assert.deepEqual(
+      [...COMMON_EMOJI],
+      ["😀", "😂", "🥰", "😍", "😊", "🤔", "😅", "😢", "😮", "👍", "👎", "👏", "🙏", "❤️", "💕", "🎉", "✨", "🔥", "👋", "🌸"],
+    );
+    assert.deepEqual([...QUICK_REACTIONS], ["👍", "❤️", "😂", "😮", "😢", "🎉"]);
+  });
+
+  it("does not ask for a translation of a pure-emoji message, including one from someone else", () => {
+    const remote = {
+      id: "emo",
+      seq: 8,
+      text: "🎉✨",
+      createdAt: "2026-12-05T03:00:00.000Z",
+      translation: null,
+      reactions: [{ emoji: "❤️", count: 2, me: true }],
+    };
+    const merged = mergeRelayMessages([], [remote], new Set(), "en");
+    assert.equal(isEmojiOnly("🎉✨"), true);
+    assert.equal(isEmojiOnly("吃饭了没有 😊"), false);
+    assert.equal(merged.messages[0]?.status, "ok");
+    assert.equal(merged.messages[0]?.translation, null);
+    assert.equal(shouldRequestTranslation(merged.messages[0]!), false);
+    assert.deepEqual(merged.messages[0]?.reactions, [{ emoji: "❤️", count: 2, me: true }]);
+    const retargeted = messagesForViewerLanguage(merged.messages, "ja");
+    assert.equal(retargeted[0]?.status, "ok");
+    assert.equal(shouldRequestTranslation(retargeted[0]!), false);
+  });
+
+  it("keeps emoji out of the text that would be translated and puts them back", () => {
+    const masked = maskEmoji("吃饭了没有 😊");
+    assert.ok(masked);
+    if (!masked) return;
+    assert.equal(masked.masked.includes("😊"), false);
+    assert.equal(restoreEmoji("Have you eaten yet ⟦0⟧", masked.tokens), "Have you eaten yet 😊");
+  });
+
+  it("toggles the caller's own reaction off and drops the chip at zero", () => {
+    const once = applyReactionToggle([], "👍");
+    assert.deepEqual(once, [{ emoji: "👍", count: 1, me: true }]);
+    const twice = applyReactionToggle(once, "👍");
+    assert.deepEqual(twice, []);
+    const others = applyReactionToggle([{ emoji: "👍", count: 2, me: true }], "👍");
+    assert.deepEqual(others, [{ emoji: "👍", count: 1, me: false }]);
+  });
+
+  it("does not let an empty echo wipe reactions already on the bubble", () => {
+    const local: ChatMessage = {
+      ...sample,
+      id: "m1",
+      mine: false,
+      delivery: "sent",
+      status: "ok",
+      seq: 4,
+      reactions: [{ emoji: "😂", count: 1, me: true }],
+    };
+    const echo = {
+      id: "m1",
+      seq: 4,
+      text: "Hello",
+      createdAt: "2026-12-04T12:00:00.000Z",
+      translation: null,
+      reactions: [],
+    };
+    const merged = mergeRelayMessages([local], [echo], new Set(), "zh");
+    assert.deepEqual(merged.messages[0]?.reactions, [{ emoji: "😂", count: 1, me: true }]);
+    const fresh = mergeRelayMessages(
+      [],
+      [{ ...echo, reactions: [{ emoji: "👍", count: 3, me: false }] }],
+      new Set(),
+      "zh",
+    );
+    assert.equal(fresh.messages[0]?.reactions?.[0]?.count, 3);
+  });
+
+  it("reads a reaction chip in all three interface languages", () => {
+    assert.equal(reactionLabel("zh", "❤️", 2, true), "爱心，2 人，你已反应");
+    assert.equal(reactionLabel("ja", "❤️", 2, true), "ハート、2件、自分が反応済み");
+    assert.equal(reactionLabel("en", "❤️", 2, true), "Red heart, 2, you reacted");
+    assert.equal(emojiName("zh", "🌸"), "小花");
+    assert.equal(COPY.zh.emojiTitle, "表情");
+    assert.equal(COPY.ja.emojiTitle, "絵文字");
+    assert.equal(COPY.en.emojiTitle, "Emoji");
+    assert.equal(COPY.zh.emojiNote, "常用表情 · 表情本身不翻译");
+    assert.match(COPY.zh.typingOnly, /表情可点左侧插入/);
   });
 });
 

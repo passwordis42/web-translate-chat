@@ -20,7 +20,7 @@
 ### 清空协议
 
 - `POST /admin/clear`，正文 `{ code: "888" }`。码不对返回 403。码和群码一样写在公开页面里，只防手滑，不当密码。
-- 函数先读一次 `chat_clears`（表不在就报错，什么都不删），再依次删除全部 `chat_translations`、五个群的 `chat_messages`（含进群提示）和 `chat_members`，最后在 `chat_clears` 插一行，返回 `{ ok: true, clearEpoch, clearedAt }`。
+- 函数先读一次 `chat_clears`（表不在就报错，什么都不删），再依次删除全部 `chat_translations`、五个群的 `chat_reactions`（这张表还不在就跳过）、`chat_messages`（含进群提示）和 `chat_members`，最后在 `chat_clears` 插一行，返回 `{ ok: true, clearEpoch, clearedAt }`。
 - 清空次数 `clearEpoch` 是 `chat_clears` 里最大的 `id`，一次都没清过是 `0`。最近清空时间 `clearedAt` 是这一行的 `cleared_at`（ISO 时间），没清过是 `null`。`GET /cursor` 和 `GET /messages` 都多返回这两项。
 - 序号不重置。清空用的是删除，`chat_messages.seq` 接着往上走。
 - `POST /join` 多收一个可选的 `rejoin: true`：只恢复成员，不写进群提示。网页在清空后重新报到时用它。
@@ -28,8 +28,19 @@
 ### 退出群
 
 - `POST /leave`，正文 `{ groupCode, memberId }`（也接受 `group_code`、`member_id`）。函数只删 `chat_members` 里这一行，返回 `{ ok: true }`。别的设备下次轮询时成员条里就没有这个人。
-- 不写「某某已退出」，不动 `chat_messages`。
+- 不写「某某已退出」，不动 `chat_messages`，也不删 `chat_reactions`。别人已经看见的反应留着。
 - 网页点「退出 / 退出する / Leave」后回到五个群的选群页，并清掉记住的群码 cookie。昵称（`wtc_display_name`，只存在这个标签页的 sessionStorage）、本地聊天记录、接收位置和成员 ID（`wtc_member_id`，所有群共用，不跟某个群绑定）都留着。下次要重新输码，但不用重新填名字；重新进群算新成员，会有一条新的进群提示。
+
+## 表情和反应（待上线）
+
+先执行 `cloudfunctions/web-translate-chat/migrations/20261205031800_chat_reactions.sql`（只新建 `chat_reactions`，主键 `(message_id, member_id, emoji)`，打开行级安全，不加策略），再更新云函数。表还没有时，收消息、发消息、推送都不 500，消息上的 `reactions` 是空数组。
+
+- 常用 20 枚：😀😂🥰😍😊🤔😅😢😮👍👎👏🙏❤️💕🎉✨🔥👋🌸。快捷 6 枚：👍❤️😂😮😢🎉。只收 Unicode，没有贴纸图。
+- `POST /reactions`，正文 `{ groupCode, messageId, emoji, memberId }`（也接受 `group_code`、`message_id`、`member_id`）。表情不在这 20 枚里、或消息是进群提示，返回 400。消息不在这个群，返回 404。这名成员已经用同一枚表情反应过，就删掉那一行；否则插入。返回 `{ ok: true, reactions: [{ emoji, count, me }] }`。
+- `GET /messages` 和推送里的每条消息都带同样的 `reactions`。`me` 对应当次请求的 `memberId`。
+- 反应变了之后推 `reactions` 事件，见上面的推送协议。
+- `POST /admin/clear` 在删消息之前删五个群的 `chat_reactions`。表不在就跳过这一步，其余清空照常。
+- 纯表情消息不调用千问。混有表情的消息先把表情换成 `⟦0⟧` 这种占位再送去翻译，译文里再换回来；模型若丢掉占位，表情补在末尾。
 
 ### 清空后网页怎么做
 
@@ -59,7 +70,7 @@
 
 - 类型：HTTP 云函数，监听 `9000`。`scf_bootstrap` 使用 Node.js 18。
 - 建议运行时：`Nodejs18.15`。超时设到 60 秒，翻译可能超过默认的几秒。
-- 网关路径：`/web-translate-chat`。路径不透传，函数自己处理 `/messages`、`/translate`、`/join`、`/leave`、`/admin/clear`、`/cursor`、`/health`。函数也接受带此前缀的路径。
+- 网关路径：`/web-translate-chat`。路径不透传，函数自己处理 `/messages`、`/translate`、`/join`、`/leave`、`/reactions`、`/admin/clear`、`/cursor`、`/events`、`/health`。函数也接受带此前缀的路径。
 - 访问鉴权保持关闭。
 - 默认 HTTP 域名：`yishengstudio-001-d7d9opfc0d2452-1511649837.ap-shanghai.app.tcloudbase.com`。
 - 函数对 `https://passwordis42.github.io` 返回 `Access-Control-Allow-Origin`，以及 GET、POST、OPTIONS 和 `Content-Type`。公开测试页靠这组头。更新函数时保留它们。
@@ -72,13 +83,14 @@
 
 ## 数据库
 
-在该环境的 PostgreSQL 依次执行 `cloudfunctions/web-translate-chat/migrations/` 下的迁移。001、`sender_name` 列和 003 已在线上，`20261205020000_chat_clears.sql` 还没有执行。
+在该环境的 PostgreSQL 依次执行 `cloudfunctions/web-translate-chat/migrations/` 下的迁移。001、`sender_name` 列和 003 已在线上，`20261205020000_chat_clears.sql` 还没有执行。`20261205031800_chat_reactions.sql` 也还没有执行：表不在时收发和推送照常，只是消息上的 `reactions` 为空；`POST /reactions` 会失败。
 
 - `chat_messages` 保存原文和发送者名称。客户端消息 ID 唯一，重复提交同一 ID 且正文相同则返回原记录。线上已有可空的 `sender_name` 列。仓库里的 `migrations/002_sender_name.sql` 还写了 1 到 40 字的约束，这条约束没有在线上执行。
 - `chat_translations` 按消息 ID 和译文语言各存一条。失败也留下记录，原文不删。
 - 云函数在收发时删除超过约 24 小时的行。没有已读标记，有人看过也不因此删除。
 - `chat_members` 记每个群里进过的成员和昵称，供成员条显示。
 - `chat_clears` 每次管理员清空插一行，最大 `id` 就是清空次数。它不随 24 小时保留期删除。
+- `chat_reactions` 记一条消息上的表情反应。主键是 `(message_id, member_id, emoji)`。退出群不删这些行。管理员清空和管理员以外的 24 小时清理会连消息一起删。
 - 这些表都打开了行级安全，没有给匿名或登录用户策略。浏览器不要直接访问表。云函数需要表所有者或具备 BYPASSRLS 的连接。如果函数自己被行级安全挡住，只给函数使用的角色授权。
 
 ## 手机上的行为
@@ -107,7 +119,8 @@
 `GET /events?groupCode=&after=&targetLang=&memberId=`，返回 `text/event-stream`：
 
 - `retry: 1000`，然后 `ready`。
-- `messages`：`{ messages: [...] }`，和 `GET /messages` 的消息格式一样，`id` 是这批最大序号。连上时先补 `after` 之后漏掉的，再推新的。
+- `messages`：`{ messages: [...] }`，和 `GET /messages` 的消息格式一样，每条带 `reactions`，`id` 是这批最大序号。连上时先补 `after` 之后漏掉的，再推新的。
+- `reactions`：`{ messageId, reactions }`。某一条已经在列表里的消息，反应变了。这不是一条新聊天消息。连上时先推最近消息的当前反应（含空数组，用来清掉离线时撤掉的），之后只推有变化的。`POST /reactions` 写完会 `notifyGroup`，同一实例上的流马上查到；别的实例下一拍（约 250 毫秒）查到。不靠 10 秒补拉。
 - `state`：`{ members, clearEpoch, clearedAt }`，连上时发一次，以后只在变化时发（每 2 秒查一次）。
 - `ping`：空闲时每 5 秒一次，带 `queryMs`。
 - `bye`：`{ after }`，15 秒到时发，页面用它重连。

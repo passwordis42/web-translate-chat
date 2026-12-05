@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ClipboardEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import {
   COPY,
   GROUP_NAMES,
   OPTION_LABEL,
+  emojiName,
   optionSubtitle,
   phrasesFor,
+  reactionLabel,
   translatedLabel,
   type Copy,
 } from "@/lib/i18n";
@@ -14,11 +16,16 @@ import {
   GROUPS,
   LANGS,
   ADMIN_CODE,
+  COMMON_EMOJI,
+  QUICK_REACTIONS,
+  applyReactionToggle,
   applyTranslation,
   clearedSince,
   groupByCode,
   groupById,
   isBlank,
+  isCommonEmoji,
+  isEmojiOnly,
   keepAfterClear,
   readCodeEntry,
   showsEmptyState,
@@ -43,6 +50,7 @@ import {
   markCursor,
   pollMessages,
   postMessage,
+  postReaction,
   translateOnServer,
 } from "@/lib/relay";
 import {
@@ -212,6 +220,14 @@ export default function TranslateChat() {
   const rejoinGroups = useRef(new Set<string>());
   const composing = useRef(false);
   const scroller = useRef<HTMLDivElement>(null);
+  const draftRef = useRef<HTMLInputElement>(null);
+  const caretRef = useRef({ start: 0, end: 0 });
+  const fineHover = useRef(false);
+  const reactionEpoch = useRef(new Map<string, number>());
+  const [narrow, setNarrow] = useState(false);
+  const [picker, setPicker] = useState<null | { mode: "insert" } | { mode: "react"; messageId: string }>(null);
+  const [quickFor, setQuickFor] = useState<string | null>(null);
+  const [quickPinned, setQuickPinned] = useState(false);
   const messagesRef = useRef<ChatMessage[]>([]);
   const inflight = useRef(new Set<string>());
   const uiDialog = useDialogFocus<HTMLDivElement>(uiOpen);
@@ -254,10 +270,68 @@ export default function TranslateChat() {
   const members = activeId ? (membersByGroup[activeId] ?? null) : null;
   const empty = showsEmptyState(messages, members);
 
-  useEffect(() => {
+  // 滚到最新一条。字体晚到、反应行变高时，如果当时贴着底部，就继续贴着底部。
+  useLayoutEffect(() => {
     const node = scroller.current;
-    if (node) node.scrollTop = node.scrollHeight;
+    if (!node) return;
+    let stick = true;
+    const pin = () => {
+      if (!stick) return;
+      node.scrollTop = node.scrollHeight;
+    };
+    const onScroll = () => {
+      stick = node.scrollHeight - node.scrollTop - node.clientHeight < 80;
+    };
+    pin();
+    const observer = new ResizeObserver(pin);
+    for (const child of node.children) observer.observe(child);
+    node.addEventListener("scroll", onScroll);
+    void document.fonts?.ready.then(pin);
+    return () => {
+      observer.disconnect();
+      node.removeEventListener("scroll", onScroll);
+    };
   }, [messages, screen, trOpen]);
+
+  useEffect(() => {
+    const narrowQuery = window.matchMedia("(max-width: 899px)");
+    const hoverQuery = window.matchMedia("(hover: hover) and (pointer: fine)");
+    const sync = () => {
+      setNarrow(narrowQuery.matches);
+      fineHover.current = hoverQuery.matches;
+    };
+    sync();
+    narrowQuery.addEventListener("change", sync);
+    hoverQuery.addEventListener("change", sync);
+    return () => {
+      narrowQuery.removeEventListener("change", sync);
+      hoverQuery.removeEventListener("change", sync);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!picker && !quickFor) return;
+    function onPointerDown(event: PointerEvent) {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (target.closest(".picker-pop, .picker-sheet, .emoji-btn, .quickbar, .reactions")) return;
+      setPicker(null);
+      setQuickFor(null);
+      setQuickPinned(false);
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      setPicker(null);
+      setQuickFor(null);
+      setQuickPinned(false);
+    }
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [picker, quickFor]);
 
   // 聊天页按“现在看得见的那一块”定高：iOS 键盘弹出时布局视口不变，只有 visualViewport 变小并上移。
   useEffect(() => {
@@ -455,6 +529,16 @@ export default function TranslateChat() {
         onMessages(incoming) {
           for (const message of incoming) streamAfter = Math.max(streamAfter, message.seq);
           mergeIncoming(incoming);
+        },
+        onReactions(messageId, reactions) {
+          setByGroup((prev) => {
+            const list = prev[currentGroup.id] ?? [];
+            const current = list.find((item) => item.id === messageId);
+            if (!current || JSON.stringify(current.reactions ?? []) === JSON.stringify(reactions)) return prev;
+            const updated = list.map((item) => (item.id === messageId ? { ...item, reactions } : item));
+            saveMessages(currentGroup.id, updated);
+            return { ...prev, [currentGroup.id]: updated };
+          });
         },
         onState(state) {
           if (state.members) {
@@ -724,8 +808,119 @@ export default function TranslateChat() {
     updateMessage(groupId, message.id, saved);
   }
 
+  function rememberCaret(node: HTMLInputElement | null) {
+    if (!node) return;
+    caretRef.current = {
+      start: node.selectionStart ?? node.value.length,
+      end: node.selectionEnd ?? node.value.length,
+    };
+  }
+
+  function closePanels() {
+    setPicker(null);
+    setQuickFor(null);
+    setQuickPinned(false);
+  }
+
+  function openInsertPicker() {
+    if (picker?.mode === "insert") {
+      setPicker(null);
+      return;
+    }
+    if (narrow) draftRef.current?.blur();
+    setQuickFor(null);
+    setQuickPinned(false);
+    setPicker({ mode: "insert" });
+  }
+
+  function insertEmoji(emoji: string) {
+    if (!isCommonEmoji(emoji)) return;
+    const value = draft;
+    const start = Math.min(caretRef.current.start, value.length);
+    const end = Math.min(caretRef.current.end, value.length);
+    const next = value.slice(0, start) + emoji + value.slice(end);
+    const pos = start + emoji.length;
+    caretRef.current = { start: pos, end: pos };
+    setDraft(next);
+    if (narrow) return;
+    requestAnimationFrame(() => {
+      const node = draftRef.current;
+      if (!node) return;
+      node.focus();
+      node.setSelectionRange(pos, pos);
+    });
+  }
+
+  function openQuick(messageId: string, pinned: boolean) {
+    setQuickFor(messageId);
+    setQuickPinned(pinned);
+  }
+
+  function toggleQuick(messageId: string) {
+    if (quickFor === messageId && quickPinned) {
+      setQuickFor(null);
+      setQuickPinned(false);
+      return;
+    }
+    openQuick(messageId, true);
+  }
+
+  function openReactionPicker(messageId: string) {
+    if (narrow) draftRef.current?.blur();
+    setQuickFor(null);
+    setQuickPinned(false);
+    setPicker({ mode: "react", messageId });
+  }
+
+  function toggleReaction(messageId: string, emoji: string) {
+    if (!activeId || !isCommonEmoji(emoji)) return;
+    const group = groupById(activeId);
+    const current = messagesRef.current.find((item) => item.id === messageId);
+    if (!group || !current || current.kind !== "text" || current.delivery !== "sent") return;
+    const before = current.reactions ?? [];
+    const next = applyReactionToggle(before, emoji);
+    const groupId = activeId;
+    const epoch = (reactionEpoch.current.get(messageId) ?? 0) + 1;
+    reactionEpoch.current.set(messageId, epoch);
+    updateMessage(groupId, messageId, { ...current, reactions: next });
+    void postReaction(group.code, messageId, emoji, readMemberId()).then((result) => {
+      if (reactionEpoch.current.get(messageId) !== epoch) return;
+      setByGroup((prev) => {
+        const list = prev[groupId] ?? [];
+        const item = list.find((row) => row.id === messageId);
+        if (!item) return prev;
+        const reactions = result.ok ? result.reactions : before;
+        const updated = list.map((row) => (row.id === messageId ? { ...row, reactions } : row));
+        saveMessages(groupId, updated);
+        return { ...prev, [groupId]: updated };
+      });
+    });
+  }
+
+  function holdForQuick(event: ReactPointerEvent<HTMLElement>, message: ChatMessage) {
+    if (event.pointerType === "mouse" || message.kind !== "text" || message.delivery !== "sent") return;
+    const target = event.target;
+    if (target instanceof Element && target.closest("button")) return;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const messageId = message.id;
+    const timer = window.setTimeout(() => openQuick(messageId, true), 480);
+    const node = event.currentTarget;
+    const clear = () => {
+      window.clearTimeout(timer);
+      node.removeEventListener("pointermove", move);
+    };
+    const move = (ev: PointerEvent) => {
+      if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 8) clear();
+    };
+    node.addEventListener("pointerup", clear, { once: true });
+    node.addEventListener("pointercancel", clear, { once: true });
+    node.addEventListener("pointermove", move);
+  }
+
   function send() {
     if (!activeId || !trLang || !displayName || isBlank(draft) || composing.current) return;
+    closePanels();
     const message: ChatMessage = {
       id: crypto.randomUUID(),
       kind: "text",
@@ -808,6 +1003,45 @@ export default function TranslateChat() {
   const copy = COPY[uiLang];
   const sourceName = (lang: ChatMessage["sourceLang"]) =>
     lang === "unknown" ? "" : OPTION_LABEL[lang];
+  const reactTarget = picker?.mode === "react" ? messages.find((item) => item.id === picker.messageId) : null;
+  const pressedEmoji = new Set((reactTarget?.reactions ?? []).filter((item) => item.me).map((item) => item.emoji));
+  const emojiPanel = picker ? (
+    <div
+      className={narrow ? "picker-sheet is-open" : "picker-pop is-open"}
+      role="dialog"
+      aria-modal="false"
+      aria-labelledby="emoji-panel-title"
+      data-testid="emoji-picker"
+      data-mode={picker.mode}
+    >
+      {narrow ? <div className="picker-handle" aria-hidden="true" /> : null}
+      <div className="picker-head">
+        <h3 id="emoji-panel-title">{copy.emojiTitle}</h3>
+        <button type="button" onClick={() => setPicker(null)}>
+          {copy.emojiClose}
+        </button>
+      </div>
+      <div className="pick-grid">
+        {COMMON_EMOJI.map((emoji) => (
+          <button
+            key={emoji}
+            type="button"
+            className={picker.mode === "react" && pressedEmoji.has(emoji) ? "pick-cell is-mine" : "pick-cell"}
+            data-testid="emoji-cell"
+            aria-label={emojiName(uiLang, emoji)}
+            aria-pressed={picker.mode === "react" ? pressedEmoji.has(emoji) : undefined}
+            onClick={() => {
+              if (picker.mode === "insert") insertEmoji(emoji);
+              else toggleReaction(picker.messageId, emoji);
+            }}
+          >
+            {emoji}
+          </button>
+        ))}
+      </div>
+      <p className="picker-foot">{copy.emojiNote}</p>
+    </div>
+  ) : null;
 
   return (
     <div className="app" data-screen={screen}>
@@ -949,24 +1183,74 @@ export default function TranslateChat() {
                         </div>
                       );
                     }
+                    const emojiOnly = isEmojiOnly(message.text);
+                    const reactions = message.reactions ?? [];
+                    const showQuick = quickFor === message.id && message.delivery === "sent";
                     return (
                       <div key={message.id}>
                         {day}
-                        <article className={message.mine ? "msg mine" : "msg"} data-testid="bubble">
+                        <article
+                          className={message.mine ? "msg mine" : "msg"}
+                          data-testid="bubble"
+                          data-emoji-only={emojiOnly ? "1" : undefined}
+                          onMouseEnter={() => {
+                            if (!fineHover.current || message.delivery !== "sent") return;
+                            if (quickPinned && quickFor !== message.id) return;
+                            setQuickFor(message.id);
+                          }}
+                          onMouseLeave={() => {
+                            if (!fineHover.current || quickPinned) return;
+                            setQuickFor((current) => (current === message.id ? null : current));
+                          }}
+                          onPointerDown={(event) => holdForQuick(event, message)}
+                          onContextMenu={(event) => {
+                            if (narrow) event.preventDefault();
+                          }}
+                        >
                           <div className="msg-meta">
                             <strong>{speakerName(message, copy.me, copy.other)}</strong>
                             <time dateTime={new Date(message.createdAt).toISOString()}>
                               {clock(message.createdAt, uiLang)}
                             </time>
                           </div>
-                          <div className="bubble">
+                          {showQuick ? (
+                            <div className="quickbar" role="toolbar" aria-label={copy.reactionsLabel} data-testid="quickbar">
+                              {QUICK_REACTIONS.map((emoji) => {
+                                const mine = reactions.some((item) => item.emoji === emoji && item.me);
+                                return (
+                                  <button
+                                    key={emoji}
+                                    type="button"
+                                    className={mine ? "is-mine" : undefined}
+                                    data-testid="quick-emoji"
+                                    aria-label={emojiName(uiLang, emoji)}
+                                    aria-pressed={mine}
+                                    onClick={() => toggleReaction(message.id, emoji)}
+                                  >
+                                    {emoji}
+                                  </button>
+                                );
+                              })}
+                              <button
+                                type="button"
+                                className="more"
+                                data-testid="quick-more"
+                                onClick={() => openReactionPicker(message.id)}
+                              >
+                                {copy.emojiMore}
+                              </button>
+                            </div>
+                          ) : null}
+                          <div className={emojiOnly ? "bubble emoji-only" : "bubble"}>
                             <div className="bubble-original" data-testid="original">
-                              <div className="bubble-label">
-                                {copy.original}
-                                {sourceName(message.sourceLang) ? ` ${sourceName(message.sourceLang)}` : ""}
-                              </div>
+                              {emojiOnly ? null : (
+                                <div className="bubble-label">
+                                  {copy.original}
+                                  {sourceName(message.sourceLang) ? ` ${sourceName(message.sourceLang)}` : ""}
+                                </div>
+                              )}
                               <div className="bubble-text">{message.text}</div>
-                              {message.mine ? (
+                              {message.mine && (!emojiOnly || message.delivery !== "sent") ? (
                                 <div className="delivery" data-testid="delivery">
                                   {message.delivery === "sending"
                                     ? copy.sending
@@ -981,7 +1265,7 @@ export default function TranslateChat() {
                                 </button>
                               ) : null}
                             </div>
-                            {!message.mine && message.delivery === "sent" ? (
+                            {!emojiOnly && !message.mine && message.delivery === "sent" ? (
                             <div
                               className={
                                 message.status === "failed"
@@ -1013,6 +1297,34 @@ export default function TranslateChat() {
                             </div>
                             ) : null}
                           </div>
+                          {message.delivery === "sent" ? (
+                            <div className="reactions" role="group" aria-label={copy.reactionsLabel} data-testid="reactions">
+                              {reactions.map((reaction) => (
+                                <button
+                                  key={reaction.emoji}
+                                  type="button"
+                                  className={reaction.me ? "rx-chip mine" : "rx-chip"}
+                                  data-testid="reaction-chip"
+                                  aria-pressed={reaction.me}
+                                  aria-label={reactionLabel(uiLang, reaction.emoji, reaction.count, reaction.me)}
+                                  onClick={() => toggleReaction(message.id, reaction.emoji)}
+                                >
+                                  <span aria-hidden="true">{reaction.emoji}</span>
+                                  <span className="n">{reaction.count}</span>
+                                </button>
+                              ))}
+                              <button
+                                type="button"
+                                className="rx-add"
+                                data-testid="reaction-add"
+                                aria-label={copy.reactionAdd}
+                                aria-expanded={showQuick}
+                                onClick={() => toggleQuick(message.id)}
+                              >
+                                ＋
+                              </button>
+                            </div>
+                          ) : null}
                         </article>
                       </div>
                     );
@@ -1025,6 +1337,7 @@ export default function TranslateChat() {
                   </div>
                 ) : null}
               </div>
+              {narrow && picker ? emojiPanel : null}
               <form
                 className="composer"
                 onSubmit={(event) => {
@@ -1032,13 +1345,32 @@ export default function TranslateChat() {
                   send();
                 }}
               >
+                {!narrow && picker ? emojiPanel : null}
                 <div className="composer-row">
+                  <button
+                    type="button"
+                    className="emoji-btn"
+                    data-testid="emoji-button"
+                    aria-expanded={picker?.mode === "insert"}
+                    aria-label={copy.emojiOpen}
+                    onClick={openInsertPicker}
+                  >
+                    😊
+                  </button>
                   <input
+                    ref={draftRef}
                     className="draft"
                     data-testid="draft"
                     value={draft}
                     placeholder={copy.placeholder}
-                    onChange={(event) => setDraft(event.target.value)}
+                    onChange={(event) => {
+                      setDraft(event.target.value);
+                      rememberCaret(event.target);
+                    }}
+                    onSelect={(event) => rememberCaret(event.currentTarget)}
+                    onFocus={() => {
+                      if (narrow) setPicker(null);
+                    }}
                     onCompositionStart={() => {
                       composing.current = true;
                     }}

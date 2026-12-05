@@ -83,6 +83,13 @@ export type Copy = {
   placeholder: string;
   send: string;
   typingOnly: string;
+  emojiTitle: string;
+  emojiClose: string;
+  emojiNote: string;
+  emojiOpen: string;
+  emojiMore: string;
+  reactionsLabel: string;
+  reactionAdd: string;
   localOnly: string;
   emptyTitle: string;
   emptyBody: string;
@@ -153,7 +160,14 @@ const zh: Copy = {
   pending: "正在翻译…",
   placeholder: "打字发消息，按回车发送",
   send: "发送",
-  typingOnly: "只支持打字。空白内容不会发出。",
+  typingOnly: "只支持打字。空白内容不会发出。表情可点左侧插入。",
+  emojiTitle: "表情",
+  emojiClose: "关闭",
+  emojiNote: "常用表情 · 表情本身不翻译",
+  emojiOpen: "打开表情面板",
+  emojiMore: "更多",
+  reactionsLabel: "反应",
+  reactionAdd: "添加反应",
   localOnly: "记录只留在本浏览器",
   emptyTitle: "这个群还没有消息",
   emptyBody: "发第一条吧。别人的消息会显示原文，下面是你选的译文。记录只留在这台设备的浏览器里。",
@@ -224,7 +238,14 @@ const ja: Copy = {
   pending: "翻訳しています…",
   placeholder: "メッセージを入力。Enter で送信",
   send: "送信",
-  typingOnly: "文字だけ送れます。空白は送信されません。",
+  typingOnly: "空のメッセージは送れません。左のボタンで絵文字を挿入。",
+  emojiTitle: "絵文字",
+  emojiClose: "閉じる",
+  emojiNote: "よく使う絵文字 · 絵文字は翻訳しません",
+  emojiOpen: "絵文字パネルを開く",
+  emojiMore: "もっと",
+  reactionsLabel: "リアクション",
+  reactionAdd: "リアクションを追加",
   localOnly: "記録はこのブラウザだけ",
   emptyTitle: "このグループにはまだメッセージがありません",
   emptyBody: "最初の一言を送ってください。相手のメッセージは原文が上、選んだ訳文が下です。記録はこのブラウザだけに残ります。",
@@ -295,7 +316,14 @@ const en: Copy = {
   pending: "Translating…",
   placeholder: "Type a message, press Enter to send",
   send: "Send",
-  typingOnly: "Typing only. Blank messages are not sent.",
+  typingOnly: "Typing only. Blank messages are not sent. Tap left to insert emoji.",
+  emojiTitle: "Emoji",
+  emojiClose: "Close",
+  emojiNote: "Common emoji · emoji are not translated",
+  emojiOpen: "Open emoji picker",
+  emojiMore: "More",
+  reactionsLabel: "Reactions",
+  reactionAdd: "Add reaction",
   localOnly: "History stays in this browser",
   emptyTitle: "This group has no messages yet",
   emptyBody: "Send the first one. Other people's messages show the original on top and your chosen translation below. History stays in this browser.",
@@ -314,8 +342,89 @@ export const COPY: Record<Lang, Copy> = { zh, ja, en };
 export const JA_PHRASES: Partial<Record<keyof Copy, readonly string[]>> = {
   back: ["グループ一覧", "へ戻る"],
   leave: ["退出する"],
-  typingOnly: ["文字だけ送れます。", "空白は", "送信されません。"],
+  typingOnly: ["空のメッセージは送れません。", "左のボタンで", "絵文字を挿入。"],
 };
+
+const EMOJI_NAME: Record<Lang, Record<string, string>> = {
+  zh: {
+    "😀": "开心",
+    "😂": "大笑",
+    "🥰": "喜爱",
+    "😍": "花痴",
+    "😊": "微笑",
+    "🤔": "思考",
+    "😅": "苦笑",
+    "😢": "难过",
+    "😮": "惊讶",
+    "👍": "赞同",
+    "👎": "不赞同",
+    "👏": "鼓掌",
+    "🙏": "拜托",
+    "❤️": "爱心",
+    "💕": "双心",
+    "🎉": "庆祝",
+    "✨": "闪闪",
+    "🔥": "厉害",
+    "👋": "打招呼",
+    "🌸": "小花",
+  },
+  ja: {
+    "😀": "笑顔",
+    "😂": "大笑い",
+    "🥰": "大好き",
+    "😍": "ハート目",
+    "😊": "微笑み",
+    "🤔": "考え中",
+    "😅": "苦笑い",
+    "😢": "悲しい",
+    "😮": "驚き",
+    "👍": "いいね",
+    "👎": "よくない",
+    "👏": "拍手",
+    "🙏": "お願い",
+    "❤️": "ハート",
+    "💕": "二つのハート",
+    "🎉": "お祝い",
+    "✨": "きらきら",
+    "🔥": "炎",
+    "👋": "手を振る",
+    "🌸": "桜",
+  },
+  en: {
+    "😀": "Grinning face",
+    "😂": "Face with tears of joy",
+    "🥰": "Smiling face with hearts",
+    "😍": "Smiling face with heart-eyes",
+    "😊": "Smiling face",
+    "🤔": "Thinking face",
+    "😅": "Grinning face with sweat",
+    "😢": "Crying face",
+    "😮": "Face with open mouth",
+    "👍": "Thumbs up",
+    "👎": "Thumbs down",
+    "👏": "Clapping hands",
+    "🙏": "Folded hands",
+    "❤️": "Red heart",
+    "💕": "Two hearts",
+    "🎉": "Party popper",
+    "✨": "Sparkles",
+    "🔥": "Fire",
+    "👋": "Waving hand",
+    "🌸": "Cherry blossom",
+  },
+};
+
+export function emojiName(ui: Lang, emoji: string): string {
+  return EMOJI_NAME[ui][emoji] ?? emoji;
+}
+
+/** 芯片读成「表情名，人数，是否已反应」。选中不只靠颜色。 */
+export function reactionLabel(ui: Lang, emoji: string, count: number, me: boolean): string {
+  const name = emojiName(ui, emoji);
+  if (ui === "zh") return me ? `${name}，${count} 人，你已反应` : `${name}，${count} 人`;
+  if (ui === "ja") return me ? `${name}、${count}件、自分が反応済み` : `${name}、${count}件`;
+  return me ? `${name}, ${count}, you reacted` : `${name}, ${count}`;
+}
 
 export function phrasesFor(ui: Lang, key: keyof Copy): readonly string[] | null {
   if (ui !== "ja") return null;

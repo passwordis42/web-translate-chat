@@ -1,4 +1,4 @@
-import type { Lang, Member, RemoteMessage } from "./logic";
+import { normalizeReactions, type Lang, type Member, type Reaction, type RemoteMessage } from "./logic";
 
 /** 已有环境的默认 HTTP 域名。网关路径约定为 /web-translate-chat，路径不透传。 */
 export const RELAY_BASE =
@@ -42,6 +42,8 @@ export type TranslateResult =
   | { ok: true; message: RemoteMessage }
   | { ok: false };
 
+export type ReactionResult = { ok: true; reactions: Reaction[] } | { ok: false };
+
 async function readJson(response: Response): Promise<unknown> {
   try {
     return await response.json();
@@ -64,6 +66,7 @@ function asMessage(value: unknown): RemoteMessage | null {
     translation: row.translation ?? null,
     authorName,
     kind: row.kind === "join" ? "join" : "text",
+    reactions: Array.isArray(row.reactions) ? normalizeReactions(row.reactions) : undefined,
   };
 }
 
@@ -186,6 +189,8 @@ export type StreamState = { members: Member[] | null; clearEpoch: number | null;
 export type StreamHandlers = {
   onReady: () => void;
   onMessages: (messages: RemoteMessage[]) => void;
+  /** 某一条已经在列表里的消息，反应变了。不是一条新消息。 */
+  onReactions: (messageId: string, reactions: Reaction[]) => void;
   onState: (state: StreamState) => void;
   /** 云函数按时收尾（最长运行时间到了），带着最新序号马上重连就行。 */
   onBye: () => void;
@@ -224,6 +229,12 @@ export function openEventStream(
     const data = parseData(event);
     if (!data || !Array.isArray(data.messages)) return;
     handlers.onMessages(data.messages.map(asMessage).filter((item): item is RemoteMessage => item !== null));
+  });
+  source.addEventListener("reactions", (event) => {
+    if (closed) return;
+    const data = parseData(event);
+    if (!data || typeof data.messageId !== "string" || !Array.isArray(data.reactions)) return;
+    handlers.onReactions(data.messageId, normalizeReactions(data.reactions));
   });
   source.addEventListener("state", (event) => {
     if (closed) return;
@@ -266,6 +277,28 @@ export async function translateOnServer(groupCode: string, id: string, targetLan
 }
 
 /** 退出群：从成员表删掉自己。旧云函数没有这个接口（404）或网络失败都不拦退出，结果只供测试看。 */
+/** 点一次加上，再点同一枚取消。失败时调用方把乐观更新退回去。 */
+export async function postReaction(
+  groupCode: string,
+  messageId: string,
+  emoji: string,
+  memberId: string,
+): Promise<ReactionResult> {
+  try {
+    const response = await fetch(`${RELAY_BASE}/reactions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ groupCode, messageId, emoji, memberId }),
+    });
+    if (!response.ok) return { ok: false };
+    const data = (await readJson(response)) as { ok?: unknown; reactions?: unknown } | null;
+    if (data?.ok !== true || !Array.isArray(data.reactions)) return { ok: false };
+    return { ok: true, reactions: normalizeReactions(data.reactions) };
+  } catch {
+    return { ok: false };
+  }
+}
+
 export async function leaveGroup(groupCode: string, memberId: string): Promise<boolean> {
   try {
     const response = await fetch(`${RELAY_BASE}/leave`, {
