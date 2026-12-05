@@ -57,6 +57,8 @@ test("leaving drops you from everyone's member bar, keeps messages and the nickn
   await expect(b.page.getByTestId("member")).toHaveCount(2);
   const rowsBefore = relay.rows.length;
   const joinNotesOnB = await b.page.getByTestId("join-note").count();
+  const latestSeq = String(Math.max(...relay.rows.map((row) => row.seq)));
+  await expect.poll(async () => (await localState(a.page)).cursor).toBe(latestSeq);
   const before = await localState(a.page);
   expect(before.cookie).toContain("11");
 
