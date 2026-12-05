@@ -190,9 +190,11 @@ test("Chrome's forced dark (Android auto dark) does not turn the bubbles dark", 
   await browser.close();
 });
 
-test("messages are pulled every 500 ms while the tab is visible and not at all while it is hidden", async ({ browser }) => {
-  const relay = createRelay();
+test("without the push stream, messages are pulled every 500 ms while visible and not at all while hidden", async ({ browser }) => {
+  const relay = createRelay({ eventsSupported: false });
   const { context, page } = await openChat(browser, relay, { messages: 0 });
+  await expect.poll(() => relay.eventsCalls.length).toBeGreaterThanOrEqual(3);
+  await page.waitForTimeout(800);
   const polls: number[] = [];
   page.on("request", (request) => {
     if (request.method() === "GET" && new URL(request.url()).pathname.endsWith("/messages")) polls.push(Date.now());

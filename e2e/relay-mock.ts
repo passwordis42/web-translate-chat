@@ -24,10 +24,27 @@ type Translation = {
 /**
  * clearSupported 为 false 时模拟还没有清空功能的旧云函数：没有清空次数，/admin/clear 返回 404。
  * leaveSupported 为 false 时 /leave 返回 404。
+ * eventsSupported 为 false 时模拟还没有推送流的旧云函数：/events 返回 404。
+ *
+ * /events：Playwright 的 route 只能一次性交出整个响应，没法真的边写边推。这里把每次连接当成一段
+ * “挂起到有新消息就交回”的流：最多挂 eventsHoldMs，有新行就立刻带着 ready、state、messages、bye 交回，
+ * 网页收到 bye 后马上带新序号重连，效果和云函数的推送流一样。translateDelayMs 让译文晚到。
  */
 export function createRelay(
-  options: { joinSupported?: boolean; clearSupported?: boolean; leaveSupported?: boolean } = {},
+  options: {
+    joinSupported?: boolean;
+    clearSupported?: boolean;
+    leaveSupported?: boolean;
+    eventsSupported?: boolean;
+    eventsHoldMs?: number;
+    translateDelayMs?: number;
+  } = {},
 ) {
+  const eventsSupported = options.eventsSupported ?? true;
+  const eventsHoldMs = options.eventsHoldMs ?? 1500;
+  const translateDelayMs = options.translateDelayMs ?? 0;
+  const eventsCalls: { after: number }[] = [];
+  let eventsFailures = 0;
   const joinSupported = options.joinSupported ?? true;
   const clearSupported = options.clearSupported ?? true;
   const leaveSupported = options.leaveSupported ?? true;
@@ -98,6 +115,41 @@ export function createRelay(
       const code = url.searchParams.get("groupCode");
       const max = rows.filter((row) => row.groupCode === code).reduce((highest, row) => Math.max(highest, row.seq), 0);
       await json(200, withEpoch({ ok: true, seq: max }));
+      return;
+    }
+    if (request.method() === "GET" && path === "/events") {
+      const code = url.searchParams.get("groupCode");
+      const after = Number(url.searchParams.get("after"));
+      const lang = url.searchParams.get("targetLang");
+      const memberId = url.searchParams.get("memberId");
+      eventsCalls.push({ after });
+      if (eventsFailures > 0) {
+        eventsFailures -= 1;
+        await route.abort("connectionreset").catch(() => {});
+        return;
+      }
+      if (!eventsSupported) {
+        await json(404, { ok: false, error: "not_found" });
+        return;
+      }
+      const startEpoch = clearEpoch;
+      const fresh = () => rows.filter((row) => row.groupCode === code && row.seq > after);
+      const deadline = Date.now() + eventsHoldMs;
+      while (Date.now() < deadline && fresh().length === 0 && clearEpoch === startEpoch) {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      }
+      const frame = (event: string, data: unknown, id?: number) =>
+        `${id != null ? `id: ${id}\n` : ""}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+      const batch = fresh().map((row) => message(row, lang));
+      const last = batch.reduce((highest, row) => Math.max(highest, row.seq), after);
+      const state = withEpoch(joinSupported ? { members: memberList(code, memberId) } : { members: null });
+      const body =
+        "retry: 1000\n\n" +
+        frame("ready", { after }) +
+        frame("state", state) +
+        (batch.length ? frame("messages", { messages: batch }, last) : "") +
+        frame("bye", { after: last });
+      await route.fulfill({ status: 200, contentType: "text/event-stream", body }).catch(() => {});
       return;
     }
     if (request.method() === "GET" && path === "/messages") {
@@ -215,6 +267,7 @@ export function createRelay(
       }
       const count = (attempts.get(row.id) ?? 0) + 1;
       attempts.set(row.id, count);
+      if (translateDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, translateDelayMs));
       const failed = row.text.includes("FAIL") && count === 1;
       const same = row.text.includes("SAME");
       const translation: Translation = failed
@@ -229,5 +282,10 @@ export function createRelay(
     await json(404, { ok: false, error: "not_found" });
   }
 
-  return { handle, rows, members, clearAll, addMessage, clearCalls, leaveCalls, epoch: () => clearEpoch };
+  /** 接下来 count 次连 /events 都断掉，模拟网络掉线。 */
+  const failEvents = (count: number) => {
+    eventsFailures = count;
+  };
+
+  return { handle, rows, members, clearAll, addMessage, clearCalls, leaveCalls, eventsCalls, failEvents, epoch: () => clearEpoch };
 }

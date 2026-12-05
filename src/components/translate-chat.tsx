@@ -31,9 +31,12 @@ import {
   type ChatMessage,
   type Lang,
   type Member,
+  type RemoteMessage,
 } from "@/lib/logic";
 import {
   pollDelay,
+  openEventStream,
+  STREAM_SAFETY_POLL_MS,
   clearAllChats,
   joinGroup,
   leaveGroup,
@@ -201,6 +204,8 @@ export default function TranslateChat() {
   const joinInflight = useRef(false);
   const joinUnsupported = useRef(false);
   const pullNow = useRef<(() => void) | null>(null);
+  const streamUnsupported = useRef(false);
+  const [receiveMode, setReceiveMode] = useState<"push" | "poll">("poll");
   const nameConfirmed = useRef(false);
   const secondDigit = useRef<HTMLInputElement>(null);
   const thirdDigit = useRef<HTMLInputElement>(null);
@@ -306,8 +311,28 @@ export default function TranslateChat() {
     const targetLang = trLang;
     let stopped = false;
     let timer = 0;
+    let closeStream: (() => void) | null = null;
+    let streamLive = false;
+    let streamReadyOnce = false;
+    let streamFailures = 0;
+    let streamAfter = 0;
+    let reconnectTimer = 0;
 
     const memberId = readMemberId();
+
+    function mergeIncoming(incoming: RemoteMessage[]) {
+      if (incoming.length === 0) return;
+      const own = new Set(readOwnIds(currentGroup.id));
+      // 接收位置马上记下，不等 React 渲染：紧接着重开的推送流要从这里接着收。
+      const top = incoming.reduce((max, item) => Math.max(max, item.seq), incoming[0].seq);
+      const known = readCursor(currentGroup.id);
+      if (known != null && top > known) saveCursor(currentGroup.id, top);
+      setByGroup((prev) => {
+        const merged = mergeRelayMessages(prev[currentGroup.id] ?? [], incoming, own, targetLang);
+        saveMessages(currentGroup.id, merged.messages);
+        return { ...prev, [currentGroup.id]: merged.messages };
+      });
+    }
 
     // 进群提示由云函数写进消息表，和普通消息走同一个序号，所以要在记下接收位置之后再报到。
     async function join() {
@@ -387,6 +412,8 @@ export default function TranslateChat() {
         rejoinGroups.current.add(currentGroup.id);
         setByGroup((prev) => ({ ...prev, [currentGroup.id]: kept }));
         setMembersByGroup((prev) => ({ ...prev, [currentGroup.id]: page.members }));
+        stopStream();
+        loop();
         void pull();
         return;
       }
@@ -395,36 +422,94 @@ export default function TranslateChat() {
         const members = page.members;
         setMembersByGroup((prev) => ({ ...prev, [currentGroup.id]: members }));
       }
-      if (page.messages.length === 0) return;
-      const own = new Set(readOwnIds(currentGroup.id));
-      setByGroup((prev) => {
-        const merged = mergeRelayMessages(prev[currentGroup.id] ?? [], page.messages, own, targetLang);
-        saveMessages(currentGroup.id, merged.messages);
-        if (merged.cursor != null) {
-          const known = readCursor(currentGroup.id);
-          if (known != null && merged.cursor > known) saveCursor(currentGroup.id, merged.cursor);
-        }
-        return { ...prev, [currentGroup.id]: merged.messages };
+      mergeIncoming(page.messages);
+    }
+
+    function stopStream() {
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = 0;
+      closeStream?.();
+      closeStream = null;
+      streamLive = false;
+      setReceiveMode("poll");
+    }
+
+    // 推送流：对方一发，原文马上到；译文照旧另外请求。流按时收尾（bye）时保持“在线”状态直接重连；
+    // 出错才退回每 500 毫秒轮询，并在重连前补拉一次。云函数没有 /events（旧版本）就一直用轮询。
+    function openStream() {
+      if (stopped || streamUnsupported.current || closeStream || reconnectTimer) return;
+      if (document.visibilityState !== "visible" || typeof EventSource === "undefined") return;
+      const cursor = readCursor(currentGroup.id);
+      if (cursor == null) return;
+      streamAfter = Math.max(streamAfter, cursor);
+      closeStream = openEventStream(currentGroup.code, streamAfter, targetLang, memberId, {
+        onReady() {
+          streamReadyOnce = true;
+          streamFailures = 0;
+          if (!streamLive) {
+            streamLive = true;
+            setReceiveMode("push");
+            loop();
+          }
+        },
+        onMessages(incoming) {
+          for (const message of incoming) streamAfter = Math.max(streamAfter, message.seq);
+          mergeIncoming(incoming);
+        },
+        onState(state) {
+          if (state.members) {
+            const members = state.members;
+            setMembersByGroup((prev) => ({ ...prev, [currentGroup.id]: members }));
+          }
+          if (state.clearEpoch != null && clearedSince(readClearEpoch(currentGroup.id), state.clearEpoch)) {
+            stopStream();
+            streamAfter = 0;
+            loop();
+            void pull();
+          }
+        },
+        onBye() {
+          closeStream = null;
+          openStream();
+        },
+        onError() {
+          closeStream = null;
+          streamLive = false;
+          setReceiveMode("poll");
+          streamFailures += 1;
+          if (!streamReadyOnce && streamFailures >= 3) streamUnsupported.current = true;
+          loop();
+          if (stopped || streamUnsupported.current) return;
+          void pull();
+          reconnectTimer = window.setTimeout(() => {
+            reconnectTimer = 0;
+            openStream();
+          }, Math.min(500 * 2 ** (streamFailures - 1), 5000));
+        },
       });
     }
 
     const kick = () => {
-      void pull();
+      void pull().then(openStream);
     };
     pullNow.current = kick;
     kick();
-    const loop = () => {
+    function loop() {
       window.clearTimeout(timer);
-      const delay = pollDelay(document.visibilityState);
-      if (delay == null) return;
+      const visibleDelay = pollDelay(document.visibilityState);
+      if (visibleDelay == null) return;
+      const delay = streamLive ? STREAM_SAFETY_POLL_MS : visibleDelay;
       timer = window.setTimeout(async () => {
         await pull();
-        if (!stopped) loop();
+        if (stopped) return;
+        openStream();
+        loop();
       }, delay);
-    };
+    }
     loop();
     const onVisible = () => {
       if (document.visibilityState === "visible") kick();
+      else stopStream();
       loop();
     };
     window.addEventListener("online", kick);
@@ -433,6 +518,7 @@ export default function TranslateChat() {
       stopped = true;
       if (pullNow.current === kick) pullNow.current = null;
       window.clearTimeout(timer);
+      stopStream();
       window.removeEventListener("online", kick);
       document.removeEventListener("visibilitychange", onVisible);
     };
@@ -798,7 +884,7 @@ export default function TranslateChat() {
               </div>
               <p className="rail-foot">{copy.localOnly}</p>
             </aside>
-            <div className="thread">
+            <div className="thread" data-testid="thread" data-receive={receiveMode}>
               <div className="thread-head">
                 <h1 className="presence">
                   <button type="button" className="back-link mobile-back" data-testid="leave" onClick={leaveChat}>

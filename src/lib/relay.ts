@@ -178,6 +178,76 @@ export async function pollMessages(
   }
 }
 
+/** 推送流连上时，轮询只做兜底补拉。 */
+export const STREAM_SAFETY_POLL_MS = 10_000;
+
+export type StreamState = { members: Member[] | null; clearEpoch: number | null; clearedAt: string | null };
+
+export type StreamHandlers = {
+  onReady: () => void;
+  onMessages: (messages: RemoteMessage[]) => void;
+  onState: (state: StreamState) => void;
+  /** 云函数按时收尾（最长运行时间到了），带着最新序号马上重连就行。 */
+  onBye: () => void;
+  onError: () => void;
+};
+
+function parseData(event: Event): Record<string, unknown> | null {
+  try {
+    const data = JSON.parse((event as MessageEvent<string>).data);
+    return data && typeof data === "object" ? (data as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 用 SSE 收这个群 after 之后的消息。返回关闭函数。浏览器自带的自动重连不用，由调用方带新序号重开。 */
+export function openEventStream(
+  groupCode: string,
+  after: number,
+  targetLang: Lang,
+  memberId: string,
+  handlers: StreamHandlers,
+): () => void {
+  const query = new URLSearchParams({ groupCode, after: String(after), targetLang, memberId });
+  const source = new EventSource(`${RELAY_BASE}/events?${query.toString()}`);
+  let closed = false;
+  const close = () => {
+    closed = true;
+    source.close();
+  };
+  source.addEventListener("ready", () => {
+    if (!closed) handlers.onReady();
+  });
+  source.addEventListener("messages", (event) => {
+    if (closed) return;
+    const data = parseData(event);
+    if (!data || !Array.isArray(data.messages)) return;
+    handlers.onMessages(data.messages.map(asMessage).filter((item): item is RemoteMessage => item !== null));
+  });
+  source.addEventListener("state", (event) => {
+    if (closed) return;
+    const data = parseData(event);
+    if (!data) return;
+    handlers.onState({
+      members: asMembers(data.members),
+      clearEpoch: asEpoch(data.clearEpoch),
+      clearedAt: asClearedAt(data.clearedAt),
+    });
+  });
+  source.addEventListener("bye", () => {
+    if (closed) return;
+    close();
+    handlers.onBye();
+  });
+  source.onerror = () => {
+    if (closed) return;
+    close();
+    handlers.onError();
+  };
+  return close;
+}
+
 export async function translateOnServer(groupCode: string, id: string, targetLang: Lang): Promise<TranslateResult> {
   try {
     const response = await fetch(`${RELAY_BASE}/translate`, {
