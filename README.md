@@ -4,7 +4,7 @@
 
 网页名字跟着界面语言走：中文「kai和chiyu 的专属翻译器」，日文「kaiとchiyuの専属翻訳器」，英文「kai and chiyu's Exclusive Translator」，顶栏和浏览器标题一起变。
 
-这是单独的网页，不并入一翻浏览器扩展，也不并入一翻 Windows 桌面版。不能建群，没有语音。同群消息走 CloudBase 云函数 `web-translate-chat-http` 轮询。公开测试页在 `gh-pages` 分支：<https://passwordis42.github.io/web-translate-chat/>。
+这是单独的网页，不并入一翻浏览器扩展，也不并入一翻 Windows 桌面版。不能建群，没有语音。同群消息走 CloudBase 云函数 `web-translate-chat-http`，原文用 SSE 推送，推送不可用时轮询。公开测试页在 `gh-pages` 分支：<https://passwordis42.github.io/web-translate-chat/>。
 
 ## 本地打开
 
@@ -41,8 +41,8 @@ npm run test:e2e
 - 界面是手绘、偏可爱的纸张风格：暮色天空、远山和两盏会轻轻晃的纸灯笼，按钮和卡片用墨线描边。画面都是这里自己画的。系统设置了减少动态效果时，灯笼和云不动。
 - 手机聊天页铺满当前看得见的区域（按 visualViewport、`100dvh` 和 safe-area 定高）：顶栏固定，只有消息列表滚，输入框和发送按钮贴底、在 iPhone 底部横条和 Android 导航栏之上；键盘弹出时整块缩到键盘上方。输入框字号 16px，iOS Safari 聚焦时不会放大整页。
 - 只有浅色一套配色（`color-scheme: only light`），系统深色或 Android 自动深色都不会把气泡反成深色。
-- 聊天页在前台时每 500 毫秒收一次消息，标签页在后台时停止轮询，切回来马上补拉。
-- 同群消息经过 CloudBase 云函数轮询转发，不用实时广播。发消息和翻译是两次请求。对方先看到原文。说明在 `docs/relay.md`。浏览器不再直连千问。
+- 聊天页在前台时用 SSE 推送收原文，通常几十到几百毫秒就到，译文随后单独到。推送断了自动补拉重连，期间每 500 毫秒轮询一次。标签页在后台时断开，切回来马上补拉。
+- 同群消息经过 CloudBase 云函数转发（SSE 推送加补拉），不用 CloudBase 实时广播。发消息和翻译是两次请求。对方先看到原文。说明在 `docs/relay.md`。浏览器不再直连千问。
 
 ## 这一版没有什么
 
