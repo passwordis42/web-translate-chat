@@ -105,7 +105,29 @@ test("the phone input is at least 16px so iOS Safari does not zoom the page on f
   await context.close();
 });
 
-test("when the keyboard shrinks the visible area the composer stays on screen above it", async ({ browser }) => {
+test("the chat shell stays pinned to the top so the landscape cannot show above the header", async ({ browser }) => {
+  const relay = createRelay();
+  const { context, page } = await openChat(browser, relay, { viewport: { width: 390, height: 700 }, isMobile: true, hasTouch: true, messages: 2 });
+  const frame = await page.evaluate(() => {
+    const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+    const root = document.documentElement;
+    return {
+      appTop: box(".app").top,
+      headerTop: box(".topbar").top,
+      sceneryTop: box(".scenery").top,
+      kb: root.style.getPropertyValue("--kb"),
+      widget: document.querySelector('meta[name="viewport"]')?.getAttribute("content") ?? "",
+    };
+  });
+  expect(frame.appTop).toBe(0);
+  expect(frame.headerTop).toBe(0);
+  expect(frame.sceneryTop).toBeGreaterThanOrEqual(frame.headerTop);
+  expect(frame.kb).toBe("0px");
+  expect(frame.widget).toContain("interactive-widget=overlays-content");
+  await context.close();
+});
+
+test("when the window itself gets shorter the composer stays flush and the header stays at the top", async ({ browser }) => {
   const relay = createRelay();
   const { context, page } = await openChat(browser, relay, { viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true });
   await page.getByTestId("draft").focus();

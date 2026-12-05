@@ -188,6 +188,25 @@ export function isBlank(text: string): boolean {
   return text.trim().length === 0;
 }
 
+/**
+ * 键盘挡住布局视口底部的像素。比这小的差值当成浏览器工具栏，聊天壳跟着变高；
+ * 比这大的只抬输入行，顶栏和消息列表不动。
+ */
+export const KEYBOARD_INSET_MIN = 120;
+
+export function keyboardOverlap(innerHeight: number, viewportHeight: number, viewportOffsetTop: number): number {
+  if (![innerHeight, viewportHeight, viewportOffsetTop].every((value) => Number.isFinite(value))) return 0;
+  const fromBottom = innerHeight - viewportOffsetTop - viewportHeight;
+  const obscured = innerHeight - viewportHeight;
+  const inset =
+    fromBottom > KEYBOARD_INSET_MIN
+      ? fromBottom
+      : viewportOffsetTop > KEYBOARD_INSET_MIN && obscured > KEYBOARD_INSET_MIN
+        ? obscured
+        : 0;
+  return inset > 0 ? Math.round(inset) : 0;
+}
+
 /** 输入面板和反应「更多」共用的 20 枚。顺序即网格从左到右、从上到下。 */
 export const COMMON_EMOJI = [
   "😀",

@@ -15,6 +15,7 @@ import {
   codeMatches,
   isBlank,
   isEmojiOnly,
+  keyboardOverlap,
   keepAfterClear,
   maskEmoji,
   mergeRelayMessages,
@@ -478,6 +479,23 @@ describe("emoji and reactions", () => {
     assert.equal(COPY.en.emojiTitle, "Emoji");
     assert.equal(COPY.zh.emojiNote, "常用表情 · 表情本身不翻译");
     assert.match(COPY.zh.typingOnly, /表情可点左侧插入/);
+  });
+});
+
+describe("keyboard overlap", () => {
+  it("ignores a closed keyboard and a short browser toolbar", () => {
+    assert.equal(keyboardOverlap(800, 800, 0), 0);
+    assert.equal(keyboardOverlap(800, 740, 0), 0);
+    assert.equal(keyboardOverlap(Number.NaN, 400, 0), 0);
+  });
+
+  it("measures an overlay keyboard from the bottom gap", () => {
+    assert.equal(keyboardOverlap(800, 400, 0), 400);
+    assert.equal(keyboardOverlap(800, 500, 40), 260);
+  });
+
+  it("still measures a keyboard after iOS pans the visual viewport", () => {
+    assert.equal(keyboardOverlap(800, 450, 350), 350);
   });
 });
 

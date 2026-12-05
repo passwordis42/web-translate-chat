@@ -26,6 +26,7 @@ import {
   isBlank,
   isCommonEmoji,
   isEmojiOnly,
+  keyboardOverlap,
   keepAfterClear,
   readCodeEntry,
   showsEmptyState,
@@ -333,31 +334,66 @@ export default function TranslateChat() {
     };
   }, [picker, quickFor]);
 
-  // 聊天页按“现在看得见的那一块”定高：iOS 键盘弹出时布局视口不变，只有 visualViewport 变小并上移。
+  // 聊天页的壳钉在屏幕顶部，高度只在键盘收起时跟着可见区域走（地址栏、旋转）。
+  // 键盘开合只改 --kb，输入行用 transform 抬上去，顶栏和消息列表不跟键盘动画一起缩放。
   useEffect(() => {
     if (screen !== "chat") return;
     const root = document.documentElement;
     const viewport = window.visualViewport;
+    const meta = document.querySelector('meta[name="viewport"]');
+    const previousMeta = meta?.getAttribute("content") ?? null;
+    if (meta && previousMeta?.includes("interactive-widget=") && !previousMeta.includes("overlays-content")) {
+      meta.setAttribute("content", previousMeta.replace(/interactive-widget=[^,;\s]+/, "interactive-widget=overlays-content"));
+    }
+    const virtualKeyboard = (
+      navigator as Navigator & {
+        virtualKeyboard?: {
+          overlaysContent: boolean;
+          boundingRect: DOMRect;
+          addEventListener: (type: "geometrychange", listener: () => void) => void;
+          removeEventListener: (type: "geometrychange", listener: () => void) => void;
+        };
+      }
+    ).virtualKeyboard;
+    if (virtualKeyboard) virtualKeyboard.overlaysContent = true;
+    let frame = 0;
     const sync = () => {
-      const node = scroller.current;
-      const atBottom = node ? node.scrollHeight - node.scrollTop - node.clientHeight < 40 : false;
       const height = viewport ? viewport.height : window.innerHeight;
-      root.style.setProperty("--vv-h", `${Math.round(height)}px`);
-      root.style.setProperty("--vv-top", `${Math.round(viewport ? viewport.offsetTop : 0)}px`);
-      root.dataset.keyboard = window.innerHeight - height > 120 ? "open" : "closed";
+      const offsetTop = viewport ? viewport.offsetTop : 0;
+      const overlap = Math.max(keyboardOverlap(window.innerHeight, height, offsetTop), virtualKeyboard?.boundingRect.height ?? 0);
+      if (overlap > 0) {
+        if (window.scrollY !== 0) window.scrollTo(0, 0);
+        root.style.setProperty("--kb", `${Math.round(overlap)}px`);
+        root.dataset.keyboard = "open";
+        return;
+      }
+      const node = scroller.current;
+      const atBottom = node ? node.scrollHeight - node.scrollTop - node.clientHeight < 80 : false;
+      const visible = Math.round(Math.min(window.innerHeight, offsetTop + height));
+      root.style.setProperty("--vv-h", `${visible}px`);
+      root.style.setProperty("--kb", "0px");
+      root.dataset.keyboard = "closed";
       if (atBottom && node) node.scrollTop = node.scrollHeight;
     };
+    const onViewport = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(sync);
+    };
     sync();
-    viewport?.addEventListener("resize", sync);
-    viewport?.addEventListener("scroll", sync);
-    window.addEventListener("resize", sync);
+    viewport?.addEventListener("resize", onViewport);
+    viewport?.addEventListener("scroll", onViewport);
+    window.addEventListener("resize", onViewport);
+    virtualKeyboard?.addEventListener("geometrychange", onViewport);
     return () => {
-      viewport?.removeEventListener("resize", sync);
-      viewport?.removeEventListener("scroll", sync);
-      window.removeEventListener("resize", sync);
+      cancelAnimationFrame(frame);
+      viewport?.removeEventListener("resize", onViewport);
+      viewport?.removeEventListener("scroll", onViewport);
+      window.removeEventListener("resize", onViewport);
+      virtualKeyboard?.removeEventListener("geometrychange", onViewport);
       root.style.removeProperty("--vv-h");
-      root.style.removeProperty("--vv-top");
+      root.style.removeProperty("--kb");
       delete root.dataset.keyboard;
+      if (meta && previousMeta) meta.setAttribute("content", previousMeta);
     };
   }, [screen]);
 

@@ -1487,6 +1487,7 @@ main,
   border-top: 2px dashed rgba(90, 58, 42, 0.25);
   padding: 14px 20px 16px;
   background: rgba(253, 241, 223, 0.7);
+  transform: translate3d(0, calc(-1 * var(--kb, 0px)), 0);
 }
 
 .emoji-btn {
@@ -2023,14 +2024,18 @@ main,
 
 /* ---------- 聊天页铺满可见区域 ---------- */
 
-/* 整页不滚：顶栏固定在上，只有消息列表滚，输入框贴底。高度跟着 visualViewport（--vv-h），
-   键盘弹出时整块缩到键盘上方；脚本还没跑时退回 100dvh / 100vh。 */
+/* 整页不滚：顶栏钉在屏幕顶部，只有消息列表滚，输入框贴底。
+   壳的高度是键盘收起时的可见高度（--vv-h）。键盘开合不改这个高度，也不把整页往下推，
+   免得背景的天空从顶栏上面露出来。只有输入行用 --kb 往上平移，贴在键盘上沿。 */
 .topbar {
   padding-top: env(safe-area-inset-top, 0px);
 }
 
 html:has(.app[data-screen="chat"]),
 html:has(.app[data-screen="chat"]) body {
+  position: fixed;
+  inset: 0;
+  width: 100%;
   height: 100%;
   overflow: hidden;
   overscroll-behavior: none;
@@ -2040,7 +2045,7 @@ html:has(.app[data-screen="chat"]) body {
   position: fixed;
   left: 0;
   right: 0;
-  top: var(--vv-top, 0px);
+  top: 0;
   height: 100vh;
   height: 100dvh;
   height: var(--vv-h, 100dvh);
