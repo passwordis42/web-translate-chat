@@ -110,20 +110,29 @@ test("the chat shell stays pinned to the top so the landscape cannot show above 
   const { context, page } = await openChat(browser, relay, { viewport: { width: 390, height: 700 }, isMobile: true, hasTouch: true, messages: 2 });
   const frame = await page.evaluate(() => {
     const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
-    const root = document.documentElement;
+    const app = box(".app");
+    const composer = box(".composer");
+    const header = box(".topbar");
+    const scenery = box(".scenery");
     return {
-      appTop: box(".app").top,
-      headerTop: box(".topbar").top,
-      sceneryTop: box(".scenery").top,
-      kb: root.style.getPropertyValue("--kb"),
-      widget: document.querySelector('meta[name="viewport"]')?.getAttribute("content") ?? "",
+      appTop: app.top,
+      appBottom: app.bottom,
+      headerTop: header.top,
+      headerBottom: header.bottom,
+      composerTop: composer.top,
+      composerBottom: composer.bottom,
+      sceneryTop: scenery.top,
+      sceneryBottom: scenery.bottom,
+      composerTransform: getComputedStyle(document.querySelector(".composer")!).transform,
     };
   });
   expect(frame.appTop).toBe(0);
   expect(frame.headerTop).toBe(0);
-  expect(frame.sceneryTop).toBeGreaterThanOrEqual(frame.headerTop);
-  expect(frame.kb).toBe("0px");
-  expect(frame.widget).toContain("interactive-widget=overlays-content");
+  expect(Math.abs(frame.composerBottom - frame.appBottom)).toBeLessThan(2);
+  expect(frame.composerTop).toBeGreaterThan(frame.headerBottom + 40);
+  expect(frame.sceneryTop).toBeGreaterThanOrEqual(frame.appTop - 1);
+  expect(frame.sceneryBottom).toBeLessThanOrEqual(frame.appBottom + 1);
+  expect(["none", "matrix(1, 0, 0, 1, 0, 0)"]).toContain(frame.composerTransform);
   await context.close();
 });
 

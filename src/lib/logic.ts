@@ -189,22 +189,31 @@ export function isBlank(text: string): boolean {
 }
 
 /**
- * 键盘挡住布局视口底部的像素。比这小的差值当成浏览器工具栏，聊天壳跟着变高；
- * 比这大的只抬输入行，顶栏和消息列表不动。
+ * 聊天壳贴住「现在看得见的那一块」：顶在这块的上沿，底在这块的下沿（键盘上沿）。
+ * 输入行在壳的最下面，所以跟着键盘走，不用再单独平移。
+ * 看得见的高度小得不像一屏时，沿用上一帧，避免输入行被甩到顶栏下面。
  */
 export const KEYBOARD_INSET_MIN = 120;
+export const MIN_CHAT_SHELL = 160;
 
-export function keyboardOverlap(innerHeight: number, viewportHeight: number, viewportOffsetTop: number): number {
-  if (![innerHeight, viewportHeight, viewportOffsetTop].every((value) => Number.isFinite(value))) return 0;
-  const fromBottom = innerHeight - viewportOffsetTop - viewportHeight;
-  const obscured = innerHeight - viewportHeight;
-  const inset =
-    fromBottom > KEYBOARD_INSET_MIN
-      ? fromBottom
-      : viewportOffsetTop > KEYBOARD_INSET_MIN && obscured > KEYBOARD_INSET_MIN
-        ? obscured
-        : 0;
-  return inset > 0 ? Math.round(inset) : 0;
+export function chatShellFrame(
+  innerHeight: number,
+  viewportHeight: number,
+  viewportOffsetTop: number,
+  previousHeight: number,
+): { top: number; height: number; keyboardOpen: boolean } {
+  const inner = Number.isFinite(innerHeight) ? innerHeight : 0;
+  const fallback = previousHeight >= MIN_CHAT_SHELL ? Math.round(previousHeight) : Math.max(0, Math.round(inner));
+  if (!Number.isFinite(viewportHeight) || viewportHeight < MIN_CHAT_SHELL) {
+    return { top: 0, height: fallback, keyboardOpen: false };
+  }
+  const offset = Number.isFinite(viewportOffsetTop) ? Math.max(0, viewportOffsetTop) : 0;
+  const visibleBottom = offset + viewportHeight;
+  // 偏移大到会把整壳推出屏幕时，忽略这次偏移，壳仍从顶部排下来。
+  const top = inner > 0 && visibleBottom > inner + 1 ? 0 : Math.round(offset);
+  const height = Math.round(viewportHeight);
+  const covered = inner - (top + height);
+  return { top, height, keyboardOpen: covered > KEYBOARD_INSET_MIN };
 }
 
 /** 输入面板和反应「更多」共用的 20 枚。顺序即网格从左到右、从上到下。 */

@@ -15,7 +15,7 @@ import {
   codeMatches,
   isBlank,
   isEmojiOnly,
-  keyboardOverlap,
+  chatShellFrame,
   keepAfterClear,
   maskEmoji,
   mergeRelayMessages,
@@ -482,20 +482,28 @@ describe("emoji and reactions", () => {
   });
 });
 
-describe("keyboard overlap", () => {
-  it("ignores a closed keyboard and a short browser toolbar", () => {
-    assert.equal(keyboardOverlap(800, 800, 0), 0);
-    assert.equal(keyboardOverlap(800, 740, 0), 0);
-    assert.equal(keyboardOverlap(Number.NaN, 400, 0), 0);
+describe("keyboard shell", () => {
+  it("fills the screen when the keyboard is closed", () => {
+    assert.deepEqual(chatShellFrame(844, 844, 0, 844), { top: 0, height: 844, keyboardOpen: false });
+    assert.deepEqual(chatShellFrame(844, 780, 0, 844).keyboardOpen, false);
   });
 
-  it("measures an overlay keyboard from the bottom gap", () => {
-    assert.equal(keyboardOverlap(800, 400, 0), 400);
-    assert.equal(keyboardOverlap(800, 500, 40), 260);
+  it("shrinks the shell to the visible area so the composer sits on the keyboard, without a separate lift", () => {
+    const frame = chatShellFrame(844, 360, 0, 844);
+    assert.deepEqual(frame, { top: 0, height: 360, keyboardOpen: true });
+    assert.ok(frame.height < 844);
   });
 
-  it("still measures a keyboard after iOS pans the visual viewport", () => {
-    assert.equal(keyboardOverlap(800, 450, 350), 350);
+  it("follows a panned visual viewport instead of translating the composer to the top", () => {
+    const frame = chatShellFrame(844, 390, 280, 844);
+    assert.equal(frame.top, 280);
+    assert.equal(frame.height, 390);
+    assert.equal(frame.top + frame.height, 670);
+  });
+
+  it("keeps the previous height when the viewport reading collapses", () => {
+    assert.deepEqual(chatShellFrame(844, 40, 0, 844), { top: 0, height: 844, keyboardOpen: false });
+    assert.deepEqual(chatShellFrame(844, Number.NaN, 0, 700).height, 700);
   });
 });
 

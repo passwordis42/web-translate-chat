@@ -26,7 +26,7 @@ import {
   isBlank,
   isCommonEmoji,
   isEmojiOnly,
-  keyboardOverlap,
+  chatShellFrame,
   keepAfterClear,
   readCodeEntry,
   showsEmptyState,
@@ -334,45 +334,25 @@ export default function TranslateChat() {
     };
   }, [picker, quickFor]);
 
-  // 聊天页的壳钉在屏幕顶部，高度只在键盘收起时跟着可见区域走（地址栏、旋转）。
-  // 键盘开合只改 --kb，输入行用 transform 抬上去，顶栏和消息列表不跟键盘动画一起缩放。
+  // 聊天壳每帧贴住可视区域：上沿是顶栏，下沿是键盘。输入行在壳底，所以贴着键盘，
+  // 不再按估算的键盘高度单独平移（那个估算在内置浏览器里会把输入行甩到顶上或甩出屏幕）。
   useEffect(() => {
     if (screen !== "chat") return;
     const root = document.documentElement;
     const viewport = window.visualViewport;
-    const meta = document.querySelector('meta[name="viewport"]');
-    const previousMeta = meta?.getAttribute("content") ?? null;
-    if (meta && previousMeta?.includes("interactive-widget=") && !previousMeta.includes("overlays-content")) {
-      meta.setAttribute("content", previousMeta.replace(/interactive-widget=[^,;\s]+/, "interactive-widget=overlays-content"));
-    }
-    const virtualKeyboard = (
-      navigator as Navigator & {
-        virtualKeyboard?: {
-          overlaysContent: boolean;
-          boundingRect: DOMRect;
-          addEventListener: (type: "geometrychange", listener: () => void) => void;
-          removeEventListener: (type: "geometrychange", listener: () => void) => void;
-        };
-      }
-    ).virtualKeyboard;
-    if (virtualKeyboard) virtualKeyboard.overlaysContent = true;
     let frame = 0;
+    let shellHeight = 0;
     const sync = () => {
       const height = viewport ? viewport.height : window.innerHeight;
       const offsetTop = viewport ? viewport.offsetTop : 0;
-      const overlap = Math.max(keyboardOverlap(window.innerHeight, height, offsetTop), virtualKeyboard?.boundingRect.height ?? 0);
-      if (overlap > 0) {
-        if (window.scrollY !== 0) window.scrollTo(0, 0);
-        root.style.setProperty("--kb", `${Math.round(overlap)}px`);
-        root.dataset.keyboard = "open";
-        return;
-      }
       const node = scroller.current;
       const atBottom = node ? node.scrollHeight - node.scrollTop - node.clientHeight < 80 : false;
-      const visible = Math.round(Math.min(window.innerHeight, offsetTop + height));
-      root.style.setProperty("--vv-h", `${visible}px`);
-      root.style.setProperty("--kb", "0px");
-      root.dataset.keyboard = "closed";
+      const next = chatShellFrame(window.innerHeight, height, offsetTop, shellHeight);
+      shellHeight = next.height;
+      root.style.setProperty("--vv-top", `${next.top}px`);
+      root.style.setProperty("--vv-h", `${next.height}px`);
+      root.dataset.keyboard = next.keyboardOpen ? "open" : "closed";
+      if (window.scrollY !== 0) window.scrollTo(0, 0);
       if (atBottom && node) node.scrollTop = node.scrollHeight;
     };
     const onViewport = () => {
@@ -383,17 +363,14 @@ export default function TranslateChat() {
     viewport?.addEventListener("resize", onViewport);
     viewport?.addEventListener("scroll", onViewport);
     window.addEventListener("resize", onViewport);
-    virtualKeyboard?.addEventListener("geometrychange", onViewport);
     return () => {
       cancelAnimationFrame(frame);
       viewport?.removeEventListener("resize", onViewport);
       viewport?.removeEventListener("scroll", onViewport);
       window.removeEventListener("resize", onViewport);
-      virtualKeyboard?.removeEventListener("geometrychange", onViewport);
       root.style.removeProperty("--vv-h");
-      root.style.removeProperty("--kb");
+      root.style.removeProperty("--vv-top");
       delete root.dataset.keyboard;
-      if (meta && previousMeta) meta.setAttribute("content", previousMeta);
     };
   }, [screen]);
 

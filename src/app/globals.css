@@ -70,6 +70,11 @@ button {
   pointer-events: none;
 }
 
+/* 聊天时风景只画在壳里面。壳和键盘之间若有一帧空隙，露出来的是纸色，不是山和天空。 */
+.app[data-screen="chat"] .scenery {
+  position: absolute;
+}
+
 .scenery .sc-main {
   position: absolute;
   inset: 0;
@@ -1487,7 +1492,6 @@ main,
   border-top: 2px dashed rgba(90, 58, 42, 0.25);
   padding: 14px 20px 16px;
   background: rgba(253, 241, 223, 0.7);
-  transform: translate3d(0, calc(-1 * var(--kb, 0px)), 0);
 }
 
 .emoji-btn {
@@ -2024,9 +2028,9 @@ main,
 
 /* ---------- 聊天页铺满可见区域 ---------- */
 
-/* 整页不滚：顶栏钉在屏幕顶部，只有消息列表滚，输入框贴底。
-   壳的高度是键盘收起时的可见高度（--vv-h）。键盘开合不改这个高度，也不把整页往下推，
-   免得背景的天空从顶栏上面露出来。只有输入行用 --kb 往上平移，贴在键盘上沿。 */
+/* 整页不滚：只有消息列表滚。壳每帧贴住可视区域（--vv-top / --vv-h），
+   底边就是键盘上沿，输入行在壳的最下面，所以一直贴着键盘，不会被平移到顶栏下。
+   脚本还没跑时先用 100dvh。 */
 .topbar {
   padding-top: env(safe-area-inset-top, 0px);
 }
@@ -2039,13 +2043,14 @@ html:has(.app[data-screen="chat"]) body {
   height: 100%;
   overflow: hidden;
   overscroll-behavior: none;
+  background: #fff8ee;
 }
 
 .app[data-screen="chat"] {
   position: fixed;
   left: 0;
   right: 0;
-  top: 0;
+  top: var(--vv-top, 0px);
   height: 100vh;
   height: 100dvh;
   height: var(--vv-h, 100dvh);
@@ -2055,6 +2060,7 @@ html:has(.app[data-screen="chat"]) body {
   overflow: hidden;
   padding-left: env(safe-area-inset-left, 0px);
   padding-right: env(safe-area-inset-right, 0px);
+  background: #fff8ee;
 }
 
 .app[data-screen="chat"] .topbar {
