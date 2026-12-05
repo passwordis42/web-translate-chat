@@ -54,9 +54,18 @@ export function saveTrLang(lang: Lang) {
   localStorage.setItem(TR_KEY, lang);
 }
 
+/**
+ * 昵称只记在这个标签页的 sessionStorage 里：关掉网页再打开要重新填。
+ * 旧版本曾把昵称存进 localStorage，读的时候顺手删掉，不再沿用。
+ */
 export function readDisplayName(): string | null {
   try {
-    const value = localStorage.getItem(NAME_KEY)?.trim();
+    localStorage.removeItem(NAME_KEY);
+  } catch {
+    // 存储不可用时没有旧昵称可删。
+  }
+  try {
+    const value = sessionStorage.getItem(NAME_KEY)?.trim();
     return value ? value : null;
   } catch {
     return null;
@@ -64,14 +73,10 @@ export function readDisplayName(): string | null {
 }
 
 export function saveDisplayName(name: string) {
-  localStorage.setItem(NAME_KEY, name.trim());
-}
-
-export function clearDisplayName() {
   try {
-    localStorage.removeItem(NAME_KEY);
+    sessionStorage.setItem(NAME_KEY, name.trim());
   } catch {
-    // 存储不可用时本来也没记住名字。
+    // 存不下时只在页面内存里用这次填的名字。
   }
 }
 

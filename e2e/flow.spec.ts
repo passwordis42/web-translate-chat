@@ -50,6 +50,12 @@ test("language gate, codes, layout, failure, and local history", async ({ page }
   await expect(page.locator(".brand-name")).toHaveText("kai和chiyu 的专属翻译器");
   await page.getByTestId("ui-confirm").click();
   await expect(page.getByTestId("ui-lang-title")).toHaveCount(0);
+  await expect(page.getByTestId("name-title")).toBeVisible();
+  await page.getByTestId("name-confirm").click();
+  await expect(page.getByText("请先填一个名字")).toBeVisible();
+  await page.getByTestId("name-input").fill("七U");
+  await page.getByTestId("name-confirm").click();
+  await expect(page.getByTestId("name-title")).toHaveCount(0);
   await page.screenshot({ path: `${shots}/groups.png` });
 
   await expect(page.getByRole("button", { name: /新建/ })).toHaveCount(0);
@@ -71,11 +77,7 @@ test("language gate, codes, layout, failure, and local history", async ({ page }
   expect(trText).not.toContain("Interface language");
   await page.screenshot({ path: `${shots}/tr-modal.png` });
   await page.getByTestId("tr-confirm").click();
-  await expect(page.getByTestId("name-title")).toBeVisible();
-  await page.getByTestId("name-confirm").click();
-  await expect(page.getByText("请先填一个名字")).toBeVisible();
-  await page.getByTestId("name-input").fill("七U");
-  await page.getByTestId("name-confirm").click();
+  await expect(page.getByTestId("name-title")).toHaveCount(0);
 
   await expect(page.getByTestId("join-note").filter({ hasText: "七U 进入了这个聊天" })).toHaveCount(1);
   await expect(page.getByTestId("empty")).toHaveCount(0);
@@ -98,8 +100,7 @@ test("language gate, codes, layout, failure, and local history", async ({ page }
   await expect(page.getByTestId("tr-lang-title")).toHaveCount(0);
   await expect(page.getByTestId("digit-0")).toHaveCount(0);
   await page.getByTestId("ui-confirm").click();
-  await expect(page.getByTestId("name-title")).toBeVisible();
-  await page.getByTestId("name-confirm").click();
+  await expect(page.getByTestId("name-title")).toHaveCount(0);
   await expect(page.getByTestId("tr-lang-title")).toHaveCount(0);
   await expect(page.getByTestId("screen-chat")).toBeVisible();
   await expect(page.getByText("Hello")).toBeVisible();
@@ -125,13 +126,13 @@ test("a failed send retries with the same id and stays one bubble", async ({ pag
   });
   await page.goto(home);
   await page.getByTestId("ui-confirm").click();
+  await page.getByTestId("name-input").fill("七U");
+  await page.getByTestId("name-confirm").click();
   await page.getByRole("button", { name: /群组一/ }).click();
   await page.getByTestId("digit-0").fill("1");
   await page.getByTestId("digit-1").fill("1");
   await page.getByTestId("enter-group").click();
   await page.getByTestId("tr-confirm").click();
-  await page.getByTestId("name-input").fill("七U");
-  await page.getByTestId("name-confirm").click();
   await page.getByTestId("draft").fill("DROP");
   await page.getByTestId("draft").press("Enter");
   await expect(page.getByText("没发出去")).toBeVisible();

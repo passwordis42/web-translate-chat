@@ -91,6 +91,8 @@ export type Copy = {
   nameLabel: string;
   namePlaceholder: string;
   nameEmpty: string;
+  resetName: string;
+  homeHint: string;
 };
 
 const zh: Copy = {
@@ -156,10 +158,12 @@ const zh: Copy = {
   emptyTitle: "这个群还没有消息",
   emptyBody: "发第一条吧。别人的消息会显示原文，下面是你选的译文。记录只留在这台设备的浏览器里。",
   nameTitle: "先设定你的名字",
-  nameLead: "别人看到你的消息时会显示这个名字，才知道是谁在说话。",
+  nameLead: "别人看到你的消息时会显示这个名字，才知道是谁在说话。五个群都用这个名字，关掉网页后要重新填。",
   nameLabel: "显示名称",
   namePlaceholder: "例如七U",
   nameEmpty: "请先填一个名字。",
+  resetName: "重新设定昵称",
+  homeHint: "回到选群页",
 };
 
 const ja: Copy = {
@@ -225,10 +229,12 @@ const ja: Copy = {
   emptyTitle: "このグループにはまだメッセージがありません",
   emptyBody: "最初の一言を送ってください。相手のメッセージは原文が上、選んだ訳文が下です。記録はこのブラウザだけに残ります。",
   nameTitle: "先に名前を決める",
-  nameLead: "相手には、メッセージの上にこの名前が表示されます。",
+  nameLead: "相手には、メッセージの上にこの名前が表示されます。五つのグループで同じ名前を使い、ページを閉じたら入力し直します。",
   nameLabel: "表示名",
   namePlaceholder: "たとえば七U",
   nameEmpty: "先に名前を入力してください。",
+  resetName: "ニックネームを再設定",
+  homeHint: "グループ選択に戻る",
 };
 
 const en: Copy = {
@@ -294,10 +300,12 @@ const en: Copy = {
   emptyTitle: "This group has no messages yet",
   emptyBody: "Send the first one. Other people's messages show the original on top and your chosen translation below. History stays in this browser.",
   nameTitle: "Choose your name first",
-  nameLead: "Other people see this name on your messages, so they know who is speaking.",
+  nameLead: "Other people see this name on your messages, so they know who is speaking. It is used in all five groups. Close the page and you enter it again.",
   nameLabel: "Display name",
   namePlaceholder: "For example, 七U",
   nameEmpty: "Enter a name first.",
+  resetName: "Reset nickname",
+  homeHint: "Back to the group list",
 };
 
 export const COPY: Record<Lang, Copy> = { zh, ja, en };

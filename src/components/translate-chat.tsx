@@ -44,7 +44,6 @@ import {
 } from "@/lib/relay";
 import {
   addOwnId,
-  clearDisplayName,
   clearGroupCookie,
   loadMessages,
   readClearEpoch,
@@ -192,6 +191,7 @@ export default function TranslateChat() {
   const [displayName, setDisplayName] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState("");
   const [nameOpen, setNameOpen] = useState(false);
+  const [nameMode, setNameMode] = useState<"first" | "reset">("first");
   const [nameError, setNameError] = useState("");
   const [membersByGroup, setMembersByGroup] = useState<Record<string, Member[] | null>>({});
   const gatePassed = useRef(false);
@@ -224,6 +224,7 @@ export default function TranslateChat() {
     if (savedUi) setUiLang(savedUi);
     const savedTr = readTrLang();
     setTrLang(savedTr);
+    setDisplayName(readDisplayName());
     const code = readGroupCookie();
     const group = code ? groupByCode(code) : null;
     if (group) {
@@ -405,18 +406,29 @@ export default function TranslateChat() {
     };
   }, [screen, activeId, trLang]);
 
+  /** 先选界面语言，这个标签页还没有昵称就接着问一次，之后才回到记住的群或停在选群页。 */
   function confirmUi() {
     saveUiLang(uiLang);
     setUiOpen(false);
     if (gatePassed.current) return;
     gatePassed.current = true;
-    const code = readGroupCookie();
-    const group = code ? groupByCode(code) : null;
-    if (group) enterGroup(group.id, !readTrLang());
+    const name = readDisplayName() ?? displayName;
+    if (!name) {
+      openNameStep("first");
+      return;
+    }
+    resumeRememberedGroup(name);
   }
 
-  function openNameStep() {
-    setNameDraft(readDisplayName() ?? "");
+  function resumeRememberedGroup(name: string) {
+    const code = readGroupCookie();
+    const group = code ? groupByCode(code) : null;
+    if (group) enterGroup(group.id, !readTrLang(), name);
+  }
+
+  function openNameStep(mode: "first" | "reset") {
+    setNameMode(mode);
+    setNameDraft(mode === "reset" ? (displayName ?? "") : "");
     setNameError("");
     setNameOpen(true);
   }
@@ -429,9 +441,10 @@ export default function TranslateChat() {
     });
   }
 
-  function enterGroup(id: string, askTr: boolean) {
-    nameConfirmed.current = false;
-    nameRef.current = null;
+  function enterGroup(id: string, askTr: boolean, knownName?: string) {
+    const name = knownName ?? readDisplayName() ?? displayName;
+    nameRef.current = name;
+    nameConfirmed.current = Boolean(name);
     setActiveId(id);
     setCodeFor(null);
     setScreen("chat");
@@ -444,7 +457,7 @@ export default function TranslateChat() {
     }
     const lang = readTrLang();
     if (lang) retargetChat(id, lang);
-    openNameStep();
+    if (!name) openNameStep("first");
   }
 
   function confirmTr() {
@@ -453,7 +466,7 @@ export default function TranslateChat() {
     saveTrLang(next);
     setTrOpen(false);
     if (activeId) retargetChat(activeId, next);
-    if (!nameConfirmed.current) openNameStep();
+    if (!nameConfirmed.current) openNameStep("first");
   }
 
   function confirmName() {
@@ -464,16 +477,21 @@ export default function TranslateChat() {
     const name = nameDraft.trim();
     saveDisplayName(name);
     setDisplayName(name);
-    nameRef.current = name;
-    nameConfirmed.current = true;
     setNameError("");
     setNameOpen(false);
-    pullNow.current?.();
+    if (screen === "chat") {
+      nameRef.current = name;
+      nameConfirmed.current = true;
+      pullNow.current?.();
+      return;
+    }
+    if (nameMode === "first") resumeRememberedGroup(name);
   }
 
   /**
-   * 退出：回到五个群的选群页，从成员表删掉自己，并忘掉记住的群码和名字，下次要重新输。
-   * 本地聊天记录和接收位置都留着；成员 ID 是这台浏览器在所有群共用的，不跟群走，也留着。
+   * 退出：回到五个群的选群页，从成员表删掉自己，并忘掉记住的群码，下次要重新输码。
+   * 这个标签页的昵称留着，再进群不用重填。本地聊天记录和接收位置都留着；
+   * 成员 ID 是这台浏览器在所有群共用的，不跟群走，也留着。
    */
   function leaveChat() {
     if (!activeId) return;
@@ -490,8 +508,6 @@ export default function TranslateChat() {
     rejoinGroups.current.delete(id);
     setMembersByGroup((prev) => ({ ...prev, [id]: null }));
     clearGroupCookie();
-    clearDisplayName();
-    setDisplayName(null);
     setNameOpen(false);
     setTrOpen(false);
     if (group) void leaveGroup(group.code, readMemberId());
@@ -679,20 +695,48 @@ export default function TranslateChat() {
     <div className="app" data-screen={screen}>
       <Scenery />
       <header className="topbar">
-        <div className="brand">
-          <LogoMark />
-          <span className="brand-name">{copy.appName}</span>
+        {screen === "admin" ? (
+          <button
+            type="button"
+            className="brand brand-home"
+            data-testid="brand-home"
+            title={copy.homeHint}
+            onClick={() => {
+              setAdminConfirm(false);
+              setScreen("list");
+            }}
+          >
+            <LogoMark />
+            <span className="brand-name">{copy.appName}</span>
+          </button>
+        ) : (
+          <div className="brand">
+            <LogoMark />
+            <span className="brand-name">{copy.appName}</span>
+          </div>
+        )}
+        <div className="top-actions">
+          {screen === "list" ? (
+            <button
+              type="button"
+              className="name-reset"
+              data-testid="name-reset"
+              onClick={() => openNameStep("reset")}
+            >
+              {copy.resetName}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="lang-pill"
+            aria-label={`${copy.uiLangPrefix}${OPTION_LABEL[uiLang]}`}
+            onClick={() => setUiOpen(true)}
+          >
+            <GlobeIcon />
+            <span className="lang-pill-prefix">{copy.uiLangPrefix}</span>
+            <span className="lang-pill-value">{OPTION_LABEL[uiLang]}</span>
+          </button>
         </div>
-        <button
-          type="button"
-          className="lang-pill"
-          aria-label={`${copy.uiLangPrefix}${OPTION_LABEL[uiLang]}`}
-          onClick={() => setUiOpen(true)}
-        >
-          <GlobeIcon />
-          <span className="lang-pill-prefix">{copy.uiLangPrefix}</span>
-          <span className="lang-pill-value">{OPTION_LABEL[uiLang]}</span>
-        </button>
       </header>
 
       <main data-testid={`screen-${screen}`}>
@@ -1192,7 +1236,7 @@ export default function TranslateChat() {
             }}
           >
             <h2 id="name-title" className="modal-heading" data-testid="name-title">
-              {copy.nameTitle}
+              {nameMode === "reset" ? copy.resetName : copy.nameTitle}
             </h2>
             <p className="modal-lead">{copy.nameLead}</p>
             <label className="code-label" htmlFor="display-name">
@@ -1216,9 +1260,28 @@ export default function TranslateChat() {
                 {nameError}
               </p>
             ) : null}
-            <button type="submit" className="confirm name-confirm" data-testid="name-confirm">
-              {copy.confirm}
-            </button>
+            {nameMode === "reset" ? (
+              <div className="clear-actions">
+                <button
+                  type="button"
+                  className="ghost-btn"
+                  data-testid="name-cancel"
+                  onClick={() => {
+                    setNameOpen(false);
+                    setNameError("");
+                  }}
+                >
+                  {copy.cancel}
+                </button>
+                <button type="submit" className="confirm" data-testid="name-confirm">
+                  {copy.confirm}
+                </button>
+              </div>
+            ) : (
+              <button type="submit" className="confirm name-confirm" data-testid="name-confirm">
+                {copy.confirm}
+              </button>
+            )}
           </form>
         </div>
       ) : null}
