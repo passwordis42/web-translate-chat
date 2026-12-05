@@ -1,21 +1,30 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { COPY, GROUP_NAMES, JA_PHRASES, OPTION_LABEL, phrasesFor, translatedLabel } from "./i18n";
+import { COPY, GROUP_NAMES, JA_PHRASES, OPTION_LABEL, emojiName, phrasesFor, reactionLabel, translatedLabel } from "./i18n";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { POLL_INTERVAL_MS, pollDelay } from "./relay";
 import {
   APP_NAME,
   GROUPS,
+  COMMON_EMOJI,
+  QUICK_REACTIONS,
+  applyReactionToggle,
   applyTranslation,
   clearedSince,
   codeMatches,
   isBlank,
+  isEmojiOnly,
+  chatShellFrame,
   keepAfterClear,
+  maskEmoji,
   mergeRelayMessages,
+  messagesForViewerLanguage,
   normalizeStored,
   parseModelContent,
   readCodeEntry,
   readCodeFromCookie,
+  restoreEmoji,
   shouldRequestTranslation,
   showsEmptyState,
   shouldShowUiLanguageModal,
@@ -286,11 +295,18 @@ describe("names and viewer language", () => {
     assert.equal(speakerName({ mine: false, authorName: null }, "我", "群里的人"), "群里的人");
   });
 
-  it("uses the same page name in every interface language", () => {
+  it("names the page in the interface language", () => {
     assert.equal(APP_NAME, "kai和chiyu 的专属翻译器");
-    assert.equal(COPY.zh.appName, APP_NAME);
-    assert.equal(COPY.ja.appName, APP_NAME);
-    assert.equal(COPY.en.appName, APP_NAME);
+    assert.equal(COPY.zh.appName, "kai和chiyu 的专属翻译器");
+    assert.equal(COPY.ja.appName, "kaiとchiyuの専属翻訳器");
+    assert.equal(COPY.en.appName, "kai and chiyu's Exclusive Translator");
+  });
+
+  it("has no stray long-vowel mark before a particle in Japanese copy", () => {
+    const ja = Object.values(COPY.ja).filter((value): value is string => typeof value === "string");
+    for (const text of [...ja, ...GROUP_NAMES.ja]) {
+      assert.doesNotMatch(text, /[ー一](?:に|へ|を)入る|グループー/, text);
+    }
   });
 });
 
@@ -374,5 +390,135 @@ describe("public source", () => {
     const qwenHost = ["dashscope", "aliyuncs.com"].join(".");
     assert.equal(blob.includes(qwenHost), false);
     assert.equal(blob.includes(["sk", "-"].join("")), false);
+  });
+});
+
+describe("emoji and reactions", () => {
+  it("uses the approved 20 emoji and the quick 6", () => {
+    assert.deepEqual(
+      [...COMMON_EMOJI],
+      ["😀", "😂", "🥰", "😍", "😊", "🤔", "😅", "😢", "😮", "👍", "👎", "👏", "🙏", "❤️", "💕", "🎉", "✨", "🔥", "👋", "🌸"],
+    );
+    assert.deepEqual([...QUICK_REACTIONS], ["👍", "❤️", "😂", "😮", "😢", "🎉"]);
+  });
+
+  it("does not ask for a translation of a pure-emoji message, including one from someone else", () => {
+    const remote = {
+      id: "emo",
+      seq: 8,
+      text: "🎉✨",
+      createdAt: "2026-12-05T03:00:00.000Z",
+      translation: null,
+      reactions: [{ emoji: "❤️", count: 2, me: true }],
+    };
+    const merged = mergeRelayMessages([], [remote], new Set(), "en");
+    assert.equal(isEmojiOnly("🎉✨"), true);
+    assert.equal(isEmojiOnly("吃饭了没有 😊"), false);
+    assert.equal(merged.messages[0]?.status, "ok");
+    assert.equal(merged.messages[0]?.translation, null);
+    assert.equal(shouldRequestTranslation(merged.messages[0]!), false);
+    assert.deepEqual(merged.messages[0]?.reactions, [{ emoji: "❤️", count: 2, me: true }]);
+    const retargeted = messagesForViewerLanguage(merged.messages, "ja");
+    assert.equal(retargeted[0]?.status, "ok");
+    assert.equal(shouldRequestTranslation(retargeted[0]!), false);
+  });
+
+  it("keeps emoji out of the text that would be translated and puts them back", () => {
+    const masked = maskEmoji("吃饭了没有 😊");
+    assert.ok(masked);
+    if (!masked) return;
+    assert.equal(masked.masked.includes("😊"), false);
+    assert.equal(restoreEmoji("Have you eaten yet ⟦0⟧", masked.tokens), "Have you eaten yet 😊");
+  });
+
+  it("toggles the caller's own reaction off and drops the chip at zero", () => {
+    const once = applyReactionToggle([], "👍");
+    assert.deepEqual(once, [{ emoji: "👍", count: 1, me: true }]);
+    const twice = applyReactionToggle(once, "👍");
+    assert.deepEqual(twice, []);
+    const others = applyReactionToggle([{ emoji: "👍", count: 2, me: true }], "👍");
+    assert.deepEqual(others, [{ emoji: "👍", count: 1, me: false }]);
+  });
+
+  it("does not let an empty echo wipe reactions already on the bubble", () => {
+    const local: ChatMessage = {
+      ...sample,
+      id: "m1",
+      mine: false,
+      delivery: "sent",
+      status: "ok",
+      seq: 4,
+      reactions: [{ emoji: "😂", count: 1, me: true }],
+    };
+    const echo = {
+      id: "m1",
+      seq: 4,
+      text: "Hello",
+      createdAt: "2026-12-04T12:00:00.000Z",
+      translation: null,
+      reactions: [],
+    };
+    const merged = mergeRelayMessages([local], [echo], new Set(), "zh");
+    assert.deepEqual(merged.messages[0]?.reactions, [{ emoji: "😂", count: 1, me: true }]);
+    const fresh = mergeRelayMessages(
+      [],
+      [{ ...echo, reactions: [{ emoji: "👍", count: 3, me: false }] }],
+      new Set(),
+      "zh",
+    );
+    assert.equal(fresh.messages[0]?.reactions?.[0]?.count, 3);
+  });
+
+  it("reads a reaction chip in all three interface languages", () => {
+    assert.equal(reactionLabel("zh", "❤️", 2, true), "爱心，2 人，你已反应");
+    assert.equal(reactionLabel("ja", "❤️", 2, true), "ハート、2件、自分が反応済み");
+    assert.equal(reactionLabel("en", "❤️", 2, true), "Red heart, 2, you reacted");
+    assert.equal(emojiName("zh", "🌸"), "小花");
+    assert.equal(COPY.zh.emojiTitle, "表情");
+    assert.equal(COPY.ja.emojiTitle, "絵文字");
+    assert.equal(COPY.en.emojiTitle, "Emoji");
+    assert.equal(COPY.zh.emojiNote, "常用表情 · 表情本身不翻译");
+    assert.match(COPY.zh.typingOnly, /表情可点左侧插入/);
+  });
+});
+
+describe("keyboard shell", () => {
+  it("fills the screen when the keyboard is closed", () => {
+    assert.deepEqual(chatShellFrame(844, 844, 0, 844), { top: 0, height: 844, keyboardOpen: false });
+    assert.deepEqual(chatShellFrame(844, 780, 0, 844).keyboardOpen, false);
+  });
+
+  it("shrinks the shell to the visible area so the composer sits on the keyboard, without a separate lift", () => {
+    const frame = chatShellFrame(844, 360, 0, 844);
+    assert.deepEqual(frame, { top: 0, height: 360, keyboardOpen: true });
+    assert.ok(frame.height < 844);
+  });
+
+  it("follows a panned visual viewport instead of translating the composer to the top", () => {
+    const frame = chatShellFrame(844, 390, 280, 844);
+    assert.equal(frame.top, 280);
+    assert.equal(frame.height, 390);
+    assert.equal(frame.top + frame.height, 670);
+  });
+
+  it("keeps the previous height when the viewport reading collapses", () => {
+    assert.deepEqual(chatShellFrame(844, 40, 0, 844), { top: 0, height: 844, keyboardOpen: false });
+    assert.deepEqual(chatShellFrame(844, Number.NaN, 0, 700).height, 700);
+  });
+});
+
+describe("polling", () => {
+  it("pulls every 500 ms while the tab is visible and stops while it is hidden", () => {
+    assert.equal(POLL_INTERVAL_MS, 500);
+    assert.equal(pollDelay("visible"), 500);
+    assert.equal(pollDelay("hidden"), null);
+  });
+});
+
+describe("translated label", () => {
+  it("keeps a space between the English words", () => {
+    assert.equal(translatedLabel("en", "zh", false), "Into Chinese");
+    assert.equal(translatedLabel("en", "en", true), "Into English (same language as the original; both lines stay)");
+    assert.equal(translatedLabel("zh", "ja", false), "译成日语");
   });
 });

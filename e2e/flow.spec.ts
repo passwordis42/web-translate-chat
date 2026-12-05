@@ -31,20 +31,31 @@ test("language gate, codes, layout, failure, and local history", async ({ page }
   await page.screenshot({ path: `${shots}/modal-desktop.png` });
 
   await page.getByTestId("ui-lang-options").getByRole("button", { name: "English" }).click();
-  await expect(page).toHaveTitle("kai和chiyu 的专属翻译器");
+  await expect(page).toHaveTitle("kai and chiyu's Exclusive Translator");
+  await expect(page.locator(".brand-name")).toHaveText("kai and chiyu's Exclusive Translator");
   await expect(page.getByRole("heading", { name: "Choose a group to enter" })).toBeVisible();
   await expect(page.getByTestId("ui-confirm")).toHaveText("OK");
   await page.screenshot({ path: `${shots}/list-english.png` });
 
   await page.getByTestId("ui-lang-options").getByRole("button", { name: "日本語" }).click();
+  await expect(page).toHaveTitle("kaiとchiyuの専属翻訳器");
+  await expect(page.locator(".brand-name")).toHaveText("kaiとchiyuの専属翻訳器");
   await expect(page.getByRole("heading", { name: "入るグループを選ぶ" })).toBeVisible();
   await expect(page.getByTestId("ui-confirm")).toHaveText("確定");
   await expect(page.getByRole("button", { name: /グループ一/ })).toBeVisible();
 
   await page.getByTestId("ui-lang-options").getByRole("button", { name: "中文" }).click();
   await expect(page.getByRole("heading", { name: "选一个群进去聊天" })).toBeVisible();
+  await expect(page).toHaveTitle("kai和chiyu 的专属翻译器");
+  await expect(page.locator(".brand-name")).toHaveText("kai和chiyu 的专属翻译器");
   await page.getByTestId("ui-confirm").click();
   await expect(page.getByTestId("ui-lang-title")).toHaveCount(0);
+  await expect(page.getByTestId("name-title")).toBeVisible();
+  await page.getByTestId("name-confirm").click();
+  await expect(page.getByText("请先填一个名字")).toBeVisible();
+  await page.getByTestId("name-input").fill("七U");
+  await page.getByTestId("name-confirm").click();
+  await expect(page.getByTestId("name-title")).toHaveCount(0);
   await page.screenshot({ path: `${shots}/groups.png` });
 
   await expect(page.getByRole("button", { name: /新建/ })).toHaveCount(0);
@@ -66,11 +77,7 @@ test("language gate, codes, layout, failure, and local history", async ({ page }
   expect(trText).not.toContain("Interface language");
   await page.screenshot({ path: `${shots}/tr-modal.png` });
   await page.getByTestId("tr-confirm").click();
-  await expect(page.getByTestId("name-title")).toBeVisible();
-  await page.getByTestId("name-confirm").click();
-  await expect(page.getByText("请先填一个名字")).toBeVisible();
-  await page.getByTestId("name-input").fill("七U");
-  await page.getByTestId("name-confirm").click();
+  await expect(page.getByTestId("name-title")).toHaveCount(0);
 
   await expect(page.getByTestId("join-note").filter({ hasText: "七U 进入了这个聊天" })).toHaveCount(1);
   await expect(page.getByTestId("empty")).toHaveCount(0);
@@ -93,8 +100,7 @@ test("language gate, codes, layout, failure, and local history", async ({ page }
   await expect(page.getByTestId("tr-lang-title")).toHaveCount(0);
   await expect(page.getByTestId("digit-0")).toHaveCount(0);
   await page.getByTestId("ui-confirm").click();
-  await expect(page.getByTestId("name-title")).toBeVisible();
-  await page.getByTestId("name-confirm").click();
+  await expect(page.getByTestId("name-title")).toHaveCount(0);
   await expect(page.getByTestId("tr-lang-title")).toHaveCount(0);
   await expect(page.getByTestId("screen-chat")).toBeVisible();
   await expect(page.getByText("Hello")).toBeVisible();
@@ -120,13 +126,13 @@ test("a failed send retries with the same id and stays one bubble", async ({ pag
   });
   await page.goto(home);
   await page.getByTestId("ui-confirm").click();
+  await page.getByTestId("name-input").fill("七U");
+  await page.getByTestId("name-confirm").click();
   await page.getByRole("button", { name: /群组一/ }).click();
   await page.getByTestId("digit-0").fill("1");
   await page.getByTestId("digit-1").fill("1");
   await page.getByTestId("enter-group").click();
   await page.getByTestId("tr-confirm").click();
-  await page.getByTestId("name-input").fill("七U");
-  await page.getByTestId("name-confirm").click();
   await page.getByTestId("draft").fill("DROP");
   await page.getByTestId("draft").press("Enter");
   await expect(page.getByText("没发出去")).toBeVisible();
@@ -141,10 +147,15 @@ test("the page name and the interface button stay on one line on phones", async 
   for (const width of [390, 375, 360]) {
     await page.setViewportSize({ width, height: 800 });
     await page.goto(home);
-    for (const lang of ["中文", "日本語", "English"]) {
+    for (const [lang, title] of [
+      ["中文", "kai和chiyu 的专属翻译器"],
+      ["日本語", "kaiとchiyuの専属翻訳器"],
+      ["English", "kai and chiyu's Exclusive Translator"],
+    ] as const) {
       await page.getByTestId("ui-lang-options").getByRole("button", { name: lang }).click();
       const name = page.locator(".brand-name");
-      await expect(name).toHaveText("kai和chiyu 的专属翻译器");
+      await expect(name).toHaveText(title);
+      await expect(page).toHaveTitle(title);
       const metrics = await name.evaluate((node) => {
         const style = getComputedStyle(node);
         const range = document.createRange();

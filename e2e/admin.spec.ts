@@ -5,16 +5,18 @@ const home = "/web-translate-chat/";
 
 type Relay = ReturnType<typeof createRelay>;
 
-async function openPage(browser: Browser, relay: Relay, viewport = { width: 1280, height: 860 }) {
+async function openPage(browser: Browser, relay: Relay, name = "kai", viewport = { width: 1280, height: 860 }) {
   const context = await browser.newContext({ viewport });
   const page = await context.newPage();
   await page.route(RELAY_GLOB, (route) => relay.handle(route));
   await page.goto(home);
   await page.getByTestId("ui-confirm").click();
+  await page.getByTestId("name-input").fill(name);
+  await page.getByTestId("name-confirm").click();
   return { context, page };
 }
 
-async function enterGroupOne(page: Page, name: string) {
+async function enterGroupOne(page: Page) {
   await page.getByRole("button", { name: /群组一/ }).click();
   await page.getByTestId("digit-0").fill("1");
   await page.getByTestId("digit-1").fill("1");
@@ -22,18 +24,16 @@ async function enterGroupOne(page: Page, name: string) {
   const marked = page.waitForResponse((response) => response.url().includes("/cursor") && response.ok());
   await page.getByTestId("tr-confirm").click();
   await marked;
-  await page.getByTestId("name-input").fill(name);
-  await page.getByTestId("name-confirm").click();
+  await expect(page.getByTestId("name-title")).toHaveCount(0);
   await expect(page.getByTestId("draft")).toBeVisible();
 }
 
-async function reenterGroupOne(page: Page, name: string) {
+async function reenterGroupOne(page: Page) {
   await page.getByRole("button", { name: /群组一/ }).click();
   await page.getByTestId("digit-0").fill("1");
   await page.getByTestId("digit-1").fill("1");
   await page.getByTestId("enter-group").click();
-  await page.getByTestId("name-input").fill(name);
-  await page.getByTestId("name-confirm").click();
+  await expect(page.getByTestId("name-title")).toHaveCount(0);
   await expect(page.getByTestId("draft")).toBeVisible();
 }
 
@@ -75,8 +75,7 @@ test("typing 888 opens the admin page, and two-digit group codes still work as b
   await expect(page.getByTestId("tr-lang-title")).toBeVisible();
   await expect(page.getByTestId("screen-chat")).toBeVisible();
   await page.getByTestId("tr-confirm").click();
-  await page.getByTestId("name-input").fill("kai");
-  await page.getByTestId("name-confirm").click();
+  await expect(page.getByTestId("name-title")).toHaveCount(0);
   await page.locator(".back-link").first().click();
 
   await openAdmin(page);
@@ -144,7 +143,7 @@ test("an older cloud function without the clear endpoint shows a failure, not su
   await expect(page.getByTestId("admin-result")).not.toContainText("已清空");
 
   await page.getByTestId("admin-back").click();
-  await enterGroupOne(page, "kai");
+  await enterGroupOne(page);
   await send(page, "还能用吗");
   await expect(page.getByTestId("member")).toHaveCount(1);
   await context.close();
@@ -156,17 +155,18 @@ for (const resetSeq of [false, true]) {
   }) => {
     test.setTimeout(60_000);
     const relay = createRelay();
-    const a = await openPage(browser, relay);
-    const b = await openPage(browser, relay);
-    await enterGroupOne(a.page, "kai");
-    await enterGroupOne(b.page, "chiyu");
+    const a = await openPage(browser, relay, "kai");
+    const b = await openPage(browser, relay, "chiyu");
+    await enterGroupOne(a.page);
+    await enterGroupOne(b.page);
     await send(a.page, "旧消息一");
     await send(a.page, "旧消息二");
     await send(a.page, "旧消息三");
     await expect(b.page.getByTestId("bubble")).toHaveCount(3);
     await expect(a.page.getByTestId("member")).toHaveCount(2);
-    const before = await a.page.evaluate(() => Number(localStorage.getItem("wtc_cursor_g1")));
-    expect(before).toBeGreaterThanOrEqual(5);
+    await expect
+      .poll(() => a.page.evaluate(() => Number(localStorage.getItem("wtc_cursor_g1"))))
+      .toBeGreaterThanOrEqual(5);
 
     relay.clearAll({ resetSeq });
 
@@ -195,7 +195,7 @@ for (const resetSeq of [false, true]) {
 
     await a.page.reload();
     await a.page.getByTestId("ui-confirm").click();
-    await a.page.getByTestId("name-confirm").click();
+    await expect(a.page.getByTestId("name-title")).toHaveCount(0);
     await expect(a.page.getByTestId("bubble")).toHaveCount(2);
     await expect(a.page.getByText("旧消息一")).toHaveCount(0);
     await a.context.close();
@@ -206,17 +206,17 @@ for (const resetSeq of [false, true]) {
 test("a browser that was away during the clear resets when it opens the group again", async ({ browser }) => {
   test.setTimeout(60_000);
   const relay = createRelay();
-  const a = await openPage(browser, relay);
-  await enterGroupOne(a.page, "kai");
+  const a = await openPage(browser, relay, "kai");
+  await enterGroupOne(a.page);
   await send(a.page, "清空前");
   await a.page.locator(".back-link").first().click();
 
   relay.clearAll();
-  const b = await openPage(browser, relay);
-  await enterGroupOne(b.page, "chiyu");
+  const b = await openPage(browser, relay, "chiyu");
+  await enterGroupOne(b.page);
   await send(b.page, "清空后");
 
-  await reenterGroupOne(a.page, "kai");
+  await reenterGroupOne(a.page);
   await expect(a.page.getByTestId("original")).toHaveCount(1);
   await expect(a.page.getByTestId("original")).toContainText("清空后");
   await expect(a.page.getByText("清空前")).toHaveCount(0);
@@ -264,7 +264,7 @@ for (const resetSeq of [false, true]) {
         localStorage.setItem("wtc_cursor_g1", "40");
         localStorage.removeItem("wtc_clear_g1");
         localStorage.setItem("wtc_tr_lang", "zh");
-        localStorage.setItem("wtc_display_name", "kai");
+        sessionStorage.setItem("wtc_display_name", "kai");
         document.cookie = "wtc_group=11; Path=/; SameSite=Lax";
       },
       {
@@ -279,7 +279,6 @@ for (const resetSeq of [false, true]) {
 
     await page.reload();
     await page.getByTestId("ui-confirm").click();
-    await page.getByTestId("name-confirm").click();
     await expect(page.getByTestId("original").filter({ hasText: "清空后的新消息" })).toHaveCount(1);
     await expect(page.getByText("清空前的旧记录一")).toHaveCount(0);
     await expect(page.getByText("清空前的旧记录二")).toHaveCount(0);
@@ -296,3 +295,27 @@ for (const resetSeq of [false, true]) {
     await context.close();
   });
 }
+
+test("on the admin page the header title goes back to the group picker", async ({ browser }) => {
+  for (const viewport of [{ width: 360, height: 780 }, { width: 1280, height: 860 }]) {
+    const relay = createRelay();
+    const { context, page } = await openPage(browser, relay, "kai", viewport);
+    await expect(page.getByTestId("brand-home")).toHaveCount(0);
+    await openAdmin(page);
+    const title = page.getByTestId("brand-home");
+    await expect(title).toHaveText("kai和chiyu 的专属翻译器");
+    const look = await title.evaluate((node) => {
+      const style = getComputedStyle(node);
+      return { border: style.borderTopWidth, background: style.backgroundColor };
+    });
+    expect(look).toEqual({ border: "0px", background: "rgba(0, 0, 0, 0)" });
+    await title.click();
+    await expect(page.getByTestId("screen-list")).toBeVisible();
+    await expect(page.locator(".group-row")).toHaveCount(5);
+    await expect(page.getByTestId("brand-home")).toHaveCount(0);
+    await page.getByRole("button", { name: /群组一/ }).click();
+    await expect(page.getByTestId("screen-code")).toBeVisible();
+    await expect(page.getByTestId("brand-home")).toHaveCount(0);
+    await context.close();
+  }
+});

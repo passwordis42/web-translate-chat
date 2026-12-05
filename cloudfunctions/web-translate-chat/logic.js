@@ -110,10 +110,122 @@ function routePath(pathname) {
   return rest.startsWith("/") ? rest.replace(/\/+$/, "") || "/" : `/${rest.replace(/\/+$/, "")}`;
 }
 
+/** 输入面板和反应「更多」共用的 20 枚。顺序即网格从左到右、从上到下。 */
+const COMMON_EMOJI = [
+  "😀",
+  "😂",
+  "🥰",
+  "😍",
+  "😊",
+  "🤔",
+  "😅",
+  "😢",
+  "😮",
+  "👍",
+  "👎",
+  "👏",
+  "🙏",
+  "❤️",
+  "💕",
+  "🎉",
+  "✨",
+  "🔥",
+  "👋",
+  "🌸",
+];
+const COMMON_EMOJI_SET = new Set(COMMON_EMOJI);
+/** 快捷反应条上的 6 枚，顺序固定。 */
+const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🎉"];
+
+function isCommonEmoji(emoji) {
+  return typeof emoji === "string" && COMMON_EMOJI_SET.has(emoji);
+}
+
+function emojiPattern() {
+  return /\p{Extended_Pictographic}(?:\uFE0F|\uFE0E|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\uFE0E|\p{Emoji_Modifier})?)*/gu;
+}
+
+/** 去掉空白后只剩表情（含常用集以外的 Unicode 表情）才算纯表情。 */
+function isEmojiOnly(text) {
+  if (typeof text !== "string") return false;
+  const compact = text.replace(/\s+/g, "");
+  if (!compact) return false;
+  return compact.replace(emojiPattern(), "").length === 0;
+}
+
+/**
+ * 译之前把表情换成 ⟦0⟧ 这样的占位，模型看不到表情码点。
+ * 纯表情返回 null，调用方整段跳过翻译。
+ */
+function maskEmoji(text) {
+  if (isEmojiOnly(text)) return null;
+  const tokens = [];
+  const masked = text.replace(emojiPattern(), (match) => {
+    const token = `⟦${tokens.length}⟧`;
+    tokens.push(match);
+    return token;
+  });
+  return { masked, tokens };
+}
+
+/** 模型若丢掉占位，把表情补在末尾，不让码点消失。 */
+function restoreEmoji(text, tokens) {
+  let out = String(text ?? "");
+  const missing = [];
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = `⟦${index}⟧`;
+    if (out.includes(token)) out = out.split(token).join(tokens[index]);
+    else missing.push(tokens[index]);
+  }
+  return missing.length ? `${out}${missing.join("")}` : out;
+}
+
+/**
+ * 反应行按 created_at 归并成 { emoji, count, me }。
+ * 同一枚表情的顺序按第一次出现，me 表示这个 memberId 点过。
+ * 返回按 messageId 排序，方便推送流做稳定的前后对比。
+ */
+function summarizeReactions(rows, memberId) {
+  const sorted = [...(rows || [])].sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || "")));
+  const byMessage = new Map();
+  for (const row of sorted) {
+    if (!row || !isCommonEmoji(row.emoji) || typeof row.message_id !== "string") continue;
+    let perEmoji = byMessage.get(row.message_id);
+    if (!perEmoji) {
+      perEmoji = new Map();
+      byMessage.set(row.message_id, perEmoji);
+    }
+    let bucket = perEmoji.get(row.emoji);
+    if (!bucket) {
+      bucket = { emoji: row.emoji, count: 0, me: false };
+      perEmoji.set(row.emoji, bucket);
+    }
+    bucket.count += 1;
+    if (memberId && row.member_id === memberId) bucket.me = true;
+  }
+  return [...byMessage.entries()]
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+    .map(([messageId, perEmoji]) => ({ messageId, reactions: [...perEmoji.values()] }));
+}
+
+/** 表还没建时收发不能 500。只认「关系不存在」这一类错误。 */
+function missingRelation(error, table) {
+  const text = JSON.stringify(error) || "";
+  if (/"42P01"/.test(text) || /"PGRST205"/.test(text)) return true;
+  return text.includes(table) && /does not exist|schema cache|Could not find|undefined_table/i.test(text);
+}
+
+function isUniqueViolation(error) {
+  const text = JSON.stringify(error) || "";
+  return /"23505"/.test(text) || /duplicate key|already exists/i.test(text);
+}
+
 module.exports = {
   GROUP_CODES,
   LANGS,
   ADMIN_CODE,
+  COMMON_EMOJI,
+  QUICK_REACTIONS,
   validateGroupCode,
   validateAdminCode,
   validateLang,
@@ -128,4 +240,11 @@ module.exports = {
   retentionCutoff,
   parseModelContent,
   routePath,
+  isCommonEmoji,
+  isEmojiOnly,
+  maskEmoji,
+  restoreEmoji,
+  summarizeReactions,
+  missingRelation,
+  isUniqueViolation,
 };

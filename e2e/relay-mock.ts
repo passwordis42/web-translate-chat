@@ -1,4 +1,5 @@
 import type { Route } from "@playwright/test";
+import { isCommonEmoji } from "../src/lib/logic";
 
 export const RELAY_GLOB =
   "https://yishengstudio-001-d7d9opfc0d2452-1511649837.ap-shanghai.app.tcloudbase.com/**";
@@ -24,10 +25,27 @@ type Translation = {
 /**
  * clearSupported 为 false 时模拟还没有清空功能的旧云函数：没有清空次数，/admin/clear 返回 404。
  * leaveSupported 为 false 时 /leave 返回 404。
+ * eventsSupported 为 false 时模拟还没有推送流的旧云函数：/events 返回 404。
+ *
+ * /events：Playwright 的 route 只能一次性交出整个响应，没法真的边写边推。这里把每次连接当成一段
+ * “挂起到有新消息就交回”的流：最多挂 eventsHoldMs，有新行就立刻带着 ready、state、messages、bye 交回，
+ * 网页收到 bye 后马上带新序号重连，效果和云函数的推送流一样。translateDelayMs 让译文晚到。
  */
 export function createRelay(
-  options: { joinSupported?: boolean; clearSupported?: boolean; leaveSupported?: boolean } = {},
+  options: {
+    joinSupported?: boolean;
+    clearSupported?: boolean;
+    leaveSupported?: boolean;
+    eventsSupported?: boolean;
+    eventsHoldMs?: number;
+    translateDelayMs?: number;
+  } = {},
 ) {
+  const eventsSupported = options.eventsSupported ?? true;
+  const eventsHoldMs = options.eventsHoldMs ?? 1500;
+  const translateDelayMs = options.translateDelayMs ?? 0;
+  const eventsCalls: { after: number }[] = [];
+  let eventsFailures = 0;
   const joinSupported = options.joinSupported ?? true;
   const clearSupported = options.clearSupported ?? true;
   const leaveSupported = options.leaveSupported ?? true;
@@ -45,6 +63,7 @@ export function createRelay(
     if (clearOptions.resetSeq) seq = 0;
     rows.splice(0, rows.length);
     members.splice(0, members.length);
+    reactionRows.splice(0, reactionRows.length);
     translations.clear();
     clearEpoch += 1;
     clearedAt = new Date().toISOString();
@@ -71,8 +90,22 @@ export function createRelay(
   }
   const translations = new Map<string, Translation>();
   const attempts = new Map<string, number>();
+  const reactionRows: { messageId: string; groupCode: string; emoji: string; memberId: string }[] = [];
+  const translateCalls: { id: string; text: string }[] = [];
 
-  function message(row: Row, targetLang: string | null) {
+  function reactionsFor(messageId: string, memberId: string | null) {
+    const summary = new Map<string, { emoji: string; count: number; me: boolean }>();
+    for (const row of reactionRows) {
+      if (row.messageId !== messageId) continue;
+      const bucket = summary.get(row.emoji) ?? { emoji: row.emoji, count: 0, me: false };
+      bucket.count += 1;
+      if (memberId && row.memberId === memberId) bucket.me = true;
+      summary.set(row.emoji, bucket);
+    }
+    return [...summary.values()];
+  }
+
+  function message(row: Row, targetLang: string | null, memberId: string | null = null) {
     return {
       id: row.id,
       seq: row.seq,
@@ -80,6 +113,7 @@ export function createRelay(
       createdAt: row.createdAt,
       authorName: row.authorName,
       kind: row.kind,
+      reactions: row.kind === "join" ? [] : reactionsFor(row.id, memberId),
       translation: targetLang ? (translations.get(`${row.id}:${targetLang}`) ?? null) : null,
     };
   }
@@ -100,13 +134,48 @@ export function createRelay(
       await json(200, withEpoch({ ok: true, seq: max }));
       return;
     }
+    if (request.method() === "GET" && path === "/events") {
+      const code = url.searchParams.get("groupCode");
+      const after = Number(url.searchParams.get("after"));
+      const lang = url.searchParams.get("targetLang");
+      const memberId = url.searchParams.get("memberId");
+      eventsCalls.push({ after });
+      if (eventsFailures > 0) {
+        eventsFailures -= 1;
+        await route.abort("connectionreset").catch(() => {});
+        return;
+      }
+      if (!eventsSupported) {
+        await json(404, { ok: false, error: "not_found" });
+        return;
+      }
+      const startEpoch = clearEpoch;
+      const fresh = () => rows.filter((row) => row.groupCode === code && row.seq > after);
+      const deadline = Date.now() + eventsHoldMs;
+      while (Date.now() < deadline && fresh().length === 0 && clearEpoch === startEpoch) {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      }
+      const frame = (event: string, data: unknown, id?: number) =>
+        `${id != null ? `id: ${id}\n` : ""}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+      const batch = fresh().map((row) => message(row, lang, memberId));
+      const last = batch.reduce((highest, row) => Math.max(highest, row.seq), after);
+      const state = withEpoch(joinSupported ? { members: memberList(code, memberId) } : { members: null });
+      const body =
+        "retry: 1000\n\n" +
+        frame("ready", { after }) +
+        frame("state", state) +
+        (batch.length ? frame("messages", { messages: batch }, last) : "") +
+        frame("bye", { after: last });
+      await route.fulfill({ status: 200, contentType: "text/event-stream", body }).catch(() => {});
+      return;
+    }
     if (request.method() === "GET" && path === "/messages") {
       const code = url.searchParams.get("groupCode");
       const after = Number(url.searchParams.get("after"));
       const lang = url.searchParams.get("targetLang");
       const messages = rows
         .filter((row) => row.groupCode === code && row.seq > after)
-        .map((row) => message(row, lang));
+        .map((row) => message(row, lang, url.searchParams.get("memberId")));
       if (!joinSupported) {
         await json(200, withEpoch({ ok: true, messages }));
         return;
@@ -121,6 +190,8 @@ export function createRelay(
       targetLang?: string;
       authorName?: string;
       memberId?: string;
+      messageId?: string;
+      emoji?: string;
       name?: string;
       rejoin?: boolean;
       code?: string;
@@ -175,6 +246,25 @@ export function createRelay(
       await json(200, { ok: true, notice, members: memberList(code, memberId) });
       return;
     }
+    if (request.method() === "POST" && path === "/reactions") {
+      const row = rows.find((item) => item.id === body.messageId && item.groupCode === body.groupCode);
+      if (!row || !body.memberId || !isCommonEmoji(String(body.emoji ?? ""))) {
+        await json(row ? 400 : 404, { ok: false, error: row ? "bad_reaction" : "not_found" });
+        return;
+      }
+      if (row.kind === "join") {
+        await json(400, { ok: false, error: "not_reactable" });
+        return;
+      }
+      const emoji = String(body.emoji);
+      const index = reactionRows.findIndex(
+        (item) => item.messageId === row.id && item.memberId === body.memberId && item.emoji === emoji,
+      );
+      if (index >= 0) reactionRows.splice(index, 1);
+      else reactionRows.push({ messageId: row.id, groupCode: row.groupCode, emoji, memberId: String(body.memberId) });
+      await json(200, { ok: true, reactions: reactionsFor(row.id, String(body.memberId)) });
+      return;
+    }
     if (request.method() === "POST" && path === "/messages") {
       if (body.text === "DROP" && !rows.some((row) => row.id === body.id)) {
         const seen = attempts.get(`drop:${body.id}`) ?? 0;
@@ -213,8 +303,10 @@ export function createRelay(
         await json(row ? 400 : 404, { ok: false, error: row ? "not_translatable" : "not_found" });
         return;
       }
+      translateCalls.push({ id: row.id, text: row.text });
       const count = (attempts.get(row.id) ?? 0) + 1;
       attempts.set(row.id, count);
+      if (translateDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, translateDelayMs));
       const failed = row.text.includes("FAIL") && count === 1;
       const same = row.text.includes("SAME");
       const translation: Translation = failed
@@ -229,5 +321,22 @@ export function createRelay(
     await json(404, { ok: false, error: "not_found" });
   }
 
-  return { handle, rows, members, clearAll, addMessage, clearCalls, leaveCalls, epoch: () => clearEpoch };
+  /** 接下来 count 次连 /events 都断掉，模拟网络掉线。 */
+  const failEvents = (count: number) => {
+    eventsFailures = count;
+  };
+
+  return {
+    handle,
+    rows,
+    members,
+    clearAll,
+    addMessage,
+    clearCalls,
+    leaveCalls,
+    eventsCalls,
+    translateCalls,
+    failEvents,
+    epoch: () => clearEpoch,
+  };
 }

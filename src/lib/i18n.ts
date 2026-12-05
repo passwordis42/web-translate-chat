@@ -1,4 +1,4 @@
-import { APP_NAME, type Lang } from "./logic";
+import { APP_NAMES, type Lang } from "./logic";
 
 export const OPTION_LABEL: Record<Lang, string> = {
   zh: "中文",
@@ -83,6 +83,13 @@ export type Copy = {
   placeholder: string;
   send: string;
   typingOnly: string;
+  emojiTitle: string;
+  emojiClose: string;
+  emojiNote: string;
+  emojiOpen: string;
+  emojiMore: string;
+  reactionsLabel: string;
+  reactionAdd: string;
   localOnly: string;
   emptyTitle: string;
   emptyBody: string;
@@ -91,10 +98,12 @@ export type Copy = {
   nameLabel: string;
   namePlaceholder: string;
   nameEmpty: string;
+  resetName: string;
+  homeHint: string;
 };
 
 const zh: Copy = {
-  appName: APP_NAME,
+  appName: APP_NAMES.zh,
   uiLangPrefix: "界面语言：",
   pickTitle: "选一个群进去聊天",
   pickLead: "每个群有一个群组码，知道码就能进。群已预先放好，不能自己新建。",
@@ -151,19 +160,28 @@ const zh: Copy = {
   pending: "正在翻译…",
   placeholder: "打字发消息，按回车发送",
   send: "发送",
-  typingOnly: "只支持打字。空白内容不会发出。",
+  typingOnly: "只支持打字。空白内容不会发出。表情可点左侧插入。",
+  emojiTitle: "表情",
+  emojiClose: "关闭",
+  emojiNote: "常用表情 · 表情本身不翻译",
+  emojiOpen: "打开表情面板",
+  emojiMore: "更多",
+  reactionsLabel: "反应",
+  reactionAdd: "添加反应",
   localOnly: "记录只留在本浏览器",
   emptyTitle: "这个群还没有消息",
   emptyBody: "发第一条吧。别人的消息会显示原文，下面是你选的译文。记录只留在这台设备的浏览器里。",
   nameTitle: "先设定你的名字",
-  nameLead: "别人看到你的消息时会显示这个名字，才知道是谁在说话。",
+  nameLead: "别人看到你的消息时会显示这个名字，才知道是谁在说话。五个群都用这个名字，关掉网页后要重新填。",
   nameLabel: "显示名称",
   namePlaceholder: "例如七U",
   nameEmpty: "请先填一个名字。",
+  resetName: "重新设定昵称",
+  homeHint: "回到选群页",
 };
 
 const ja: Copy = {
-  appName: APP_NAME,
+  appName: APP_NAMES.ja,
   uiLangPrefix: "表示言語：",
   pickTitle: "入るグループを選ぶ",
   pickLead: "グループごとにコードがあります。コードが分かれば入れます。グループは先に用意してあり、自分では作れません。",
@@ -220,19 +238,28 @@ const ja: Copy = {
   pending: "翻訳しています…",
   placeholder: "メッセージを入力。Enter で送信",
   send: "送信",
-  typingOnly: "文字だけ送れます。空白は送信されません。",
+  typingOnly: "空のメッセージは送れません。左のボタンで絵文字を挿入。",
+  emojiTitle: "絵文字",
+  emojiClose: "閉じる",
+  emojiNote: "よく使う絵文字 · 絵文字は翻訳しません",
+  emojiOpen: "絵文字パネルを開く",
+  emojiMore: "もっと",
+  reactionsLabel: "リアクション",
+  reactionAdd: "リアクションを追加",
   localOnly: "記録はこのブラウザだけ",
   emptyTitle: "このグループにはまだメッセージがありません",
   emptyBody: "最初の一言を送ってください。相手のメッセージは原文が上、選んだ訳文が下です。記録はこのブラウザだけに残ります。",
   nameTitle: "先に名前を決める",
-  nameLead: "相手には、メッセージの上にこの名前が表示されます。",
+  nameLead: "相手には、メッセージの上にこの名前が表示されます。五つのグループで同じ名前を使い、ページを閉じたら入力し直します。",
   nameLabel: "表示名",
   namePlaceholder: "たとえば七U",
   nameEmpty: "先に名前を入力してください。",
+  resetName: "ニックネームを再設定",
+  homeHint: "グループ選択に戻る",
 };
 
 const en: Copy = {
-  appName: APP_NAME,
+  appName: APP_NAMES.en,
   uiLangPrefix: "Interface language: ",
   pickTitle: "Choose a group to enter",
   pickLead: "Each group has a code. If you know the code, you can enter. The groups are already set up. You cannot create one.",
@@ -289,15 +316,24 @@ const en: Copy = {
   pending: "Translating…",
   placeholder: "Type a message, press Enter to send",
   send: "Send",
-  typingOnly: "Typing only. Blank messages are not sent.",
+  typingOnly: "Typing only. Blank messages are not sent. Tap left to insert emoji.",
+  emojiTitle: "Emoji",
+  emojiClose: "Close",
+  emojiNote: "Common emoji · emoji are not translated",
+  emojiOpen: "Open emoji picker",
+  emojiMore: "More",
+  reactionsLabel: "Reactions",
+  reactionAdd: "Add reaction",
   localOnly: "History stays in this browser",
   emptyTitle: "This group has no messages yet",
   emptyBody: "Send the first one. Other people's messages show the original on top and your chosen translation below. History stays in this browser.",
   nameTitle: "Choose your name first",
-  nameLead: "Other people see this name on your messages, so they know who is speaking.",
+  nameLead: "Other people see this name on your messages, so they know who is speaking. It is used in all five groups. Close the page and you enter it again.",
   nameLabel: "Display name",
   namePlaceholder: "For example, 七U",
   nameEmpty: "Enter a name first.",
+  resetName: "Reset nickname",
+  homeHint: "Back to the group list",
 };
 
 export const COPY: Record<Lang, Copy> = { zh, ja, en };
@@ -306,8 +342,89 @@ export const COPY: Record<Lang, Copy> = { zh, ja, en };
 export const JA_PHRASES: Partial<Record<keyof Copy, readonly string[]>> = {
   back: ["グループ一覧", "へ戻る"],
   leave: ["退出する"],
-  typingOnly: ["文字だけ送れます。", "空白は", "送信されません。"],
+  typingOnly: ["空のメッセージは送れません。", "左のボタンで", "絵文字を挿入。"],
 };
+
+const EMOJI_NAME: Record<Lang, Record<string, string>> = {
+  zh: {
+    "😀": "开心",
+    "😂": "大笑",
+    "🥰": "喜爱",
+    "😍": "花痴",
+    "😊": "微笑",
+    "🤔": "思考",
+    "😅": "苦笑",
+    "😢": "难过",
+    "😮": "惊讶",
+    "👍": "赞同",
+    "👎": "不赞同",
+    "👏": "鼓掌",
+    "🙏": "拜托",
+    "❤️": "爱心",
+    "💕": "双心",
+    "🎉": "庆祝",
+    "✨": "闪闪",
+    "🔥": "厉害",
+    "👋": "打招呼",
+    "🌸": "小花",
+  },
+  ja: {
+    "😀": "笑顔",
+    "😂": "大笑い",
+    "🥰": "大好き",
+    "😍": "ハート目",
+    "😊": "微笑み",
+    "🤔": "考え中",
+    "😅": "苦笑い",
+    "😢": "悲しい",
+    "😮": "驚き",
+    "👍": "いいね",
+    "👎": "よくない",
+    "👏": "拍手",
+    "🙏": "お願い",
+    "❤️": "ハート",
+    "💕": "二つのハート",
+    "🎉": "お祝い",
+    "✨": "きらきら",
+    "🔥": "炎",
+    "👋": "手を振る",
+    "🌸": "桜",
+  },
+  en: {
+    "😀": "Grinning face",
+    "😂": "Face with tears of joy",
+    "🥰": "Smiling face with hearts",
+    "😍": "Smiling face with heart-eyes",
+    "😊": "Smiling face",
+    "🤔": "Thinking face",
+    "😅": "Grinning face with sweat",
+    "😢": "Crying face",
+    "😮": "Face with open mouth",
+    "👍": "Thumbs up",
+    "👎": "Thumbs down",
+    "👏": "Clapping hands",
+    "🙏": "Folded hands",
+    "❤️": "Red heart",
+    "💕": "Two hearts",
+    "🎉": "Party popper",
+    "✨": "Sparkles",
+    "🔥": "Fire",
+    "👋": "Waving hand",
+    "🌸": "Cherry blossom",
+  },
+};
+
+export function emojiName(ui: Lang, emoji: string): string {
+  return EMOJI_NAME[ui][emoji] ?? emoji;
+}
+
+/** 芯片读成「表情名，人数，是否已反应」。选中不只靠颜色。 */
+export function reactionLabel(ui: Lang, emoji: string, count: number, me: boolean): string {
+  const name = emojiName(ui, emoji);
+  if (ui === "zh") return me ? `${name}，${count} 人，你已反应` : `${name}，${count} 人`;
+  if (ui === "ja") return me ? `${name}、${count}件、自分が反応済み` : `${name}、${count}件`;
+  return me ? `${name}, ${count}, you reacted` : `${name}, ${count}`;
+}
 
 export function phrasesFor(ui: Lang, key: keyof Copy): readonly string[] | null {
   if (ui !== "ja") return null;
@@ -325,5 +442,6 @@ export function translatedLabel(ui: Lang, target: Lang, sameLanguage: boolean): 
   if (ui === "ja") {
     return sameLanguage ? `${name}に訳${copy.sameExtra}` : `${name}に訳`;
   }
-  return sameLanguage ? `${copy.translated}${name}${copy.sameExtra}` : `${copy.translated}${name}`;
+  const label = ui === "en" ? `${copy.translated} ${name}` : `${copy.translated}${name}`;
+  return sameLanguage ? `${label}${ui === "en" ? " " : ""}${copy.sameExtra}` : label;
 }

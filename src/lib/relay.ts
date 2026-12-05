@@ -1,10 +1,15 @@
-import type { Lang, Member, RemoteMessage } from "./logic";
+import { normalizeReactions, type Lang, type Member, type Reaction, type RemoteMessage } from "./logic";
 
 /** 已有环境的默认 HTTP 域名。网关路径约定为 /web-translate-chat，路径不透传。 */
 export const RELAY_BASE =
   "https://yishengstudio-001-d7d9opfc0d2452-1511649837.ap-shanghai.app.tcloudbase.com/web-translate-chat";
 
-export const POLL_INTERVAL_MS = 2000;
+export const POLL_INTERVAL_MS = 500;
+
+/** 标签页看得见时每 500 毫秒拉一次；藏到后台就停（返回 null），切回来立刻补拉一次再接着轮询。 */
+export function pollDelay(visibility: DocumentVisibilityState): number | null {
+  return visibility === "visible" ? POLL_INTERVAL_MS : null;
+}
 
 export type SendResult =
   | { ok: true; seq: number; createdAt: string; duplicate: boolean }
@@ -37,6 +42,8 @@ export type TranslateResult =
   | { ok: true; message: RemoteMessage }
   | { ok: false };
 
+export type ReactionResult = { ok: true; reactions: Reaction[] } | { ok: false };
+
 async function readJson(response: Response): Promise<unknown> {
   try {
     return await response.json();
@@ -59,6 +66,7 @@ function asMessage(value: unknown): RemoteMessage | null {
     translation: row.translation ?? null,
     authorName,
     kind: row.kind === "join" ? "join" : "text",
+    reactions: Array.isArray(row.reactions) ? normalizeReactions(row.reactions) : undefined,
   };
 }
 
@@ -173,6 +181,84 @@ export async function pollMessages(
   }
 }
 
+/** 推送流连上时，轮询只做兜底补拉。 */
+export const STREAM_SAFETY_POLL_MS = 10_000;
+
+export type StreamState = { members: Member[] | null; clearEpoch: number | null; clearedAt: string | null };
+
+export type StreamHandlers = {
+  onReady: () => void;
+  onMessages: (messages: RemoteMessage[]) => void;
+  /** 某一条已经在列表里的消息，反应变了。不是一条新消息。 */
+  onReactions: (messageId: string, reactions: Reaction[]) => void;
+  onState: (state: StreamState) => void;
+  /** 云函数按时收尾（最长运行时间到了），带着最新序号马上重连就行。 */
+  onBye: () => void;
+  onError: () => void;
+};
+
+function parseData(event: Event): Record<string, unknown> | null {
+  try {
+    const data = JSON.parse((event as MessageEvent<string>).data);
+    return data && typeof data === "object" ? (data as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 用 SSE 收这个群 after 之后的消息。返回关闭函数。浏览器自带的自动重连不用，由调用方带新序号重开。 */
+export function openEventStream(
+  groupCode: string,
+  after: number,
+  targetLang: Lang,
+  memberId: string,
+  handlers: StreamHandlers,
+): () => void {
+  const query = new URLSearchParams({ groupCode, after: String(after), targetLang, memberId });
+  const source = new EventSource(`${RELAY_BASE}/events?${query.toString()}`);
+  let closed = false;
+  const close = () => {
+    closed = true;
+    source.close();
+  };
+  source.addEventListener("ready", () => {
+    if (!closed) handlers.onReady();
+  });
+  source.addEventListener("messages", (event) => {
+    if (closed) return;
+    const data = parseData(event);
+    if (!data || !Array.isArray(data.messages)) return;
+    handlers.onMessages(data.messages.map(asMessage).filter((item): item is RemoteMessage => item !== null));
+  });
+  source.addEventListener("reactions", (event) => {
+    if (closed) return;
+    const data = parseData(event);
+    if (!data || typeof data.messageId !== "string" || !Array.isArray(data.reactions)) return;
+    handlers.onReactions(data.messageId, normalizeReactions(data.reactions));
+  });
+  source.addEventListener("state", (event) => {
+    if (closed) return;
+    const data = parseData(event);
+    if (!data) return;
+    handlers.onState({
+      members: asMembers(data.members),
+      clearEpoch: asEpoch(data.clearEpoch),
+      clearedAt: asClearedAt(data.clearedAt),
+    });
+  });
+  source.addEventListener("bye", () => {
+    if (closed) return;
+    close();
+    handlers.onBye();
+  });
+  source.onerror = () => {
+    if (closed) return;
+    close();
+    handlers.onError();
+  };
+  return close;
+}
+
 export async function translateOnServer(groupCode: string, id: string, targetLang: Lang): Promise<TranslateResult> {
   try {
     const response = await fetch(`${RELAY_BASE}/translate`, {
@@ -191,6 +277,28 @@ export async function translateOnServer(groupCode: string, id: string, targetLan
 }
 
 /** 退出群：从成员表删掉自己。旧云函数没有这个接口（404）或网络失败都不拦退出，结果只供测试看。 */
+/** 点一次加上，再点同一枚取消。失败时调用方把乐观更新退回去。 */
+export async function postReaction(
+  groupCode: string,
+  messageId: string,
+  emoji: string,
+  memberId: string,
+): Promise<ReactionResult> {
+  try {
+    const response = await fetch(`${RELAY_BASE}/reactions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ groupCode, messageId, emoji, memberId }),
+    });
+    if (!response.ok) return { ok: false };
+    const data = (await readJson(response)) as { ok?: unknown; reactions?: unknown } | null;
+    if (data?.ok !== true || !Array.isArray(data.reactions)) return { ok: false };
+    return { ok: true, reactions: normalizeReactions(data.reactions) };
+  } catch {
+    return { ok: false };
+  }
+}
+
 export async function leaveGroup(groupCode: string, memberId: string): Promise<boolean> {
   try {
     const response = await fetch(`${RELAY_BASE}/leave`, {

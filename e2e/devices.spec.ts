@@ -6,6 +6,8 @@ const home = "/web-translate-chat/";
 async function enterGroupOne(page: Page, name: string) {
   await page.goto(home);
   await page.getByTestId("ui-confirm").click();
+  await page.getByTestId("name-input").fill(name);
+  await page.getByTestId("name-confirm").click();
   await page.getByRole("button", { name: /群组一/ }).click();
   await page.getByTestId("digit-0").fill("1");
   await page.getByTestId("digit-1").fill("1");
@@ -13,8 +15,6 @@ async function enterGroupOne(page: Page, name: string) {
   const marked = page.waitForResponse((response) => response.url().includes("/cursor") && response.ok());
   await page.getByTestId("tr-confirm").click();
   await marked;
-  await page.getByTestId("name-input").fill(name);
-  await page.getByTestId("name-confirm").click();
   await expect(page.getByTestId("name-title")).toHaveCount(0);
   await expect(page.getByTestId("draft")).toBeVisible();
 }
@@ -247,8 +247,7 @@ test("people in the member list hide the empty hint even without a join note on 
   });
   await pageB.reload();
   await pageB.getByTestId("ui-confirm").click();
-  await pageB.getByTestId("name-input").fill("乙");
-  await pageB.getByTestId("name-confirm").click();
+  await expect(pageB.getByTestId("name-title")).toHaveCount(0);
   await expect(pageB.getByTestId("member")).toHaveCount(2);
   await expect(pageB.getByTestId("join-note")).toHaveCount(0);
   await expect(pageB.getByTestId("bubble")).toHaveCount(0);
@@ -273,13 +272,13 @@ test("Japanese and English phone chats keep the header on one row and show the w
         await page.goto(home);
         await page.getByTestId("ui-lang-options").getByRole("button", { name: lang }).click();
         await page.getByTestId("ui-confirm").click();
+        await page.getByTestId("name-input").fill("kai");
+        await page.getByTestId("name-confirm").click();
         await page.locator(".group-row").nth(group).click();
         await page.getByTestId("digit-0").fill(String(group + 1));
         await page.getByTestId("digit-1").fill(String(group + 1));
         await page.getByTestId("enter-group").click();
         await page.getByTestId("tr-confirm").click();
-        await page.getByTestId("name-input").fill("kai");
-        await page.getByTestId("name-confirm").click();
         await page.getByTestId("draft").waitFor();
         await page.evaluate(() => document.fonts.ready);
         const result = (await page.evaluate(`(() => {
@@ -331,13 +330,13 @@ test("Japanese phone chat keeps 退出する whole and only breaks the hint betw
       await page.goto(home);
       await page.getByTestId("ui-lang-options").getByRole("button", { name: "日本語" }).click();
       await page.getByTestId("ui-confirm").click();
+      await page.getByTestId("name-input").fill("kai");
+      await page.getByTestId("name-confirm").click();
       await page.locator(".group-row").nth(group).click();
       await page.getByTestId("digit-0").fill(String(group + 1));
       await page.getByTestId("digit-1").fill(String(group + 1));
       await page.getByTestId("enter-group").click();
       await page.getByTestId("tr-confirm").click();
-      await page.getByTestId("name-input").fill("kai");
-      await page.getByTestId("name-confirm").click();
       await page.getByTestId("draft").waitFor();
       await page.evaluate(() => document.fonts.ready);
       await expect(page.locator(".mobile-back")).toHaveText("退出する");

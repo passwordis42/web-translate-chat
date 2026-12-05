@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start -p 43123 -H 0.0.0.0",
     "lint": "eslint",
-    "test": "tsx --test src/lib/product.test.ts && node --test cloudfunctions/web-translate-chat/logic.test.js",
+    "test": "tsx --test src/lib/product.test.ts && node --test cloudfunctions/web-translate-chat/logic.test.js cloudfunctions/web-translate-chat/events.test.js",
     "test:e2e": "playwright test"
   },
   "dependencies": {
