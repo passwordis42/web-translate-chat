@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { COPY, GROUP_NAMES, JA_PHRASES, OPTION_LABEL, phrasesFor, translatedLabel } from "./i18n";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { POLL_INTERVAL_MS, pollDelay } from "./relay";
 import {
   APP_NAME,
   GROUPS,
@@ -381,5 +382,13 @@ describe("public source", () => {
     const qwenHost = ["dashscope", "aliyuncs.com"].join(".");
     assert.equal(blob.includes(qwenHost), false);
     assert.equal(blob.includes(["sk", "-"].join("")), false);
+  });
+});
+
+describe("polling", () => {
+  it("pulls every 500 ms while the tab is visible and stops while it is hidden", () => {
+    assert.equal(POLL_INTERVAL_MS, 500);
+    assert.equal(pollDelay("visible"), 500);
+    assert.equal(pollDelay("hidden"), null);
   });
 });

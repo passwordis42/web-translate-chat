@@ -164,8 +164,9 @@ for (const resetSeq of [false, true]) {
     await send(a.page, "旧消息三");
     await expect(b.page.getByTestId("bubble")).toHaveCount(3);
     await expect(a.page.getByTestId("member")).toHaveCount(2);
-    const before = await a.page.evaluate(() => Number(localStorage.getItem("wtc_cursor_g1")));
-    expect(before).toBeGreaterThanOrEqual(5);
+    await expect
+      .poll(() => a.page.evaluate(() => Number(localStorage.getItem("wtc_cursor_g1"))))
+      .toBeGreaterThanOrEqual(5);
 
     relay.clearAll({ resetSeq });
 

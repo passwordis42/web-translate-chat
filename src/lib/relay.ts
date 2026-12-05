@@ -4,7 +4,12 @@ import type { Lang, Member, RemoteMessage } from "./logic";
 export const RELAY_BASE =
   "https://yishengstudio-001-d7d9opfc0d2452-1511649837.ap-shanghai.app.tcloudbase.com/web-translate-chat";
 
-export const POLL_INTERVAL_MS = 2000;
+export const POLL_INTERVAL_MS = 500;
+
+/** 标签页看得见时每 500 毫秒拉一次；藏到后台就停（返回 null），切回来立刻补拉一次再接着轮询。 */
+export function pollDelay(visibility: DocumentVisibilityState): number | null {
+  return visibility === "visible" ? POLL_INTERVAL_MS : null;
+}
 
 export type SendResult =
   | { ok: true; seq: number; createdAt: string; duplicate: boolean }

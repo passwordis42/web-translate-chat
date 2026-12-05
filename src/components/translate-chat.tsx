@@ -33,7 +33,7 @@ import {
   type Member,
 } from "@/lib/logic";
 import {
-  POLL_INTERVAL_MS,
+  pollDelay,
   clearAllChats,
   joinGroup,
   leaveGroup,
@@ -254,6 +254,34 @@ export default function TranslateChat() {
     if (node) node.scrollTop = node.scrollHeight;
   }, [messages, screen, trOpen]);
 
+  // 聊天页按“现在看得见的那一块”定高：iOS 键盘弹出时布局视口不变，只有 visualViewport 变小并上移。
+  useEffect(() => {
+    if (screen !== "chat") return;
+    const root = document.documentElement;
+    const viewport = window.visualViewport;
+    const sync = () => {
+      const node = scroller.current;
+      const atBottom = node ? node.scrollHeight - node.scrollTop - node.clientHeight < 40 : false;
+      const height = viewport ? viewport.height : window.innerHeight;
+      root.style.setProperty("--vv-h", `${Math.round(height)}px`);
+      root.style.setProperty("--vv-top", `${Math.round(viewport ? viewport.offsetTop : 0)}px`);
+      root.dataset.keyboard = window.innerHeight - height > 120 ? "open" : "closed";
+      if (atBottom && node) node.scrollTop = node.scrollHeight;
+    };
+    sync();
+    viewport?.addEventListener("resize", sync);
+    viewport?.addEventListener("scroll", sync);
+    window.addEventListener("resize", sync);
+    return () => {
+      viewport?.removeEventListener("resize", sync);
+      viewport?.removeEventListener("scroll", sync);
+      window.removeEventListener("resize", sync);
+      root.style.removeProperty("--vv-h");
+      root.style.removeProperty("--vv-top");
+      delete root.dataset.keyboard;
+    };
+  }, [screen]);
+
   const pendingKey = messages
     .filter((message) => shouldRequestTranslation(message) && message.targetLang === trLang)
     .map((message) => `${message.id}:${message.targetLang}`)
@@ -386,14 +414,18 @@ export default function TranslateChat() {
     pullNow.current = kick;
     kick();
     const loop = () => {
+      window.clearTimeout(timer);
+      const delay = pollDelay(document.visibilityState);
+      if (delay == null) return;
       timer = window.setTimeout(async () => {
         await pull();
         if (!stopped) loop();
-      }, POLL_INTERVAL_MS);
+      }, delay);
     };
     loop();
     const onVisible = () => {
       if (document.visibilityState === "visible") kick();
+      loop();
     };
     window.addEventListener("online", kick);
     document.addEventListener("visibilitychange", onVisible);

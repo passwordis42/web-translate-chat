@@ -23,7 +23,13 @@ export const metadata: Metadata = {
   description: "五个预置群的翻译聊天。界面语言和聊天译文语言分开选择。",
 };
 
+// 只有浅色一套配色。“only light” 让 Android Chrome / WebView 的自动深色不去反转气泡和卡片。
 export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  interactiveWidget: "resizes-content",
+  colorScheme: "only light",
   themeColor: "#f3e2c4",
 };
 
