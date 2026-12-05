@@ -29,7 +29,7 @@
 
 - `POST /leave`，正文 `{ groupCode, memberId }`（也接受 `group_code`、`member_id`）。函数只删 `chat_members` 里这一行，返回 `{ ok: true }`。别的设备下次轮询时成员条里就没有这个人。
 - 不写「某某已退出」，不动 `chat_messages`。
-- 网页点「退出 / 退出する / Leave」后回到五个群的选群页，并清掉记住的群码 cookie 和显示名称（`wtc_display_name`）。本地聊天记录、接收位置和成员 ID（`wtc_member_id`，所有群共用，不跟某个群绑定）都留着。下次要重新输码、重新填名字；重新进群算新成员，会有一条新的进群提示。
+- 网页点「退出 / 退出する / Leave」后回到五个群的选群页，并清掉记住的群码 cookie。昵称（`wtc_display_name`，只存在这个标签页的 sessionStorage）、本地聊天记录、接收位置和成员 ID（`wtc_member_id`，所有群共用，不跟某个群绑定）都留着。下次要重新输码，但不用重新填名字；重新进群算新成员，会有一条新的进群提示。
 
 ### 清空后网页怎么做
 
