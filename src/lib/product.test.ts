@@ -22,6 +22,7 @@ import {
   messagesForViewerLanguage,
   normalizeStored,
   parseModelContent,
+  textIsTargetLanguage,
   readCodeEntry,
   readCodeFromCookie,
   restoreEmoji,
@@ -177,6 +178,90 @@ describe("messages", () => {
     assert.equal(stored.length, 1);
     assert.equal(stored[0]?.text, "Hello");
     assert.equal(stored[0]?.status, "failed");
+  });
+});
+
+function modelJson(sourceLang: string, translation: string): string {
+  return JSON.stringify({ sourceLang, translation });
+}
+
+describe("translation direction", () => {
+  it("does not treat shared kanji or Chinese sentences with Japanese names as Japanese", () => {
+    for (const text of ["成功！", "成功", "北海道我也没有去过", "神社的话京都的有很多好看的地方"]) {
+      assert.equal(textIsTargetLanguage(text, "ja"), false, text);
+      assert.equal(textIsTargetLanguage(text, "zh"), true, text);
+      const parsed = parseModelContent(modelJson("ja", text), "ja", text);
+      assert.equal(parsed.ok, false, text);
+      const next = applyTranslation({ ...sample, mine: false, text }, parsed);
+      assert.equal(next.text, text);
+      assert.equal(next.translation, null);
+      assert.equal(next.status, "failed");
+    }
+  });
+
+  it("rejects Chinese output for a Japanese target even when sourceLang is zh", () => {
+    const cases = [
+      ["今年来了两次，还有一次是两年前", "今年已经来过两次了，还有一次是两年前"],
+      ["真不错呢", "真不错呢"],
+      ["哈哈哈哈的意思是wwwww", "哈哈哈哈的意思是wwwww"],
+      ["chiyu Apex厉害吗", "chiyu Apex厉害吗"],
+      ["chiyu Apex厉害吗", "chiyu Apex厉害不厉害"],
+    ] as const;
+    for (const [original, translation] of cases) {
+      const parsed = parseModelContent(modelJson("zh", translation), "ja", original);
+      assert.equal(parsed.ok, false, original);
+    }
+  });
+
+  it("rejects Chinese that only picked up a kana token", () => {
+    for (const text of ["哈哈哈哈的意思是wwwwwね", "今年来了两次，还有一次是两年前ね"]) {
+      assert.equal(parseModelContent(modelJson("ja", text), "ja", text).ok, false, text);
+    }
+  });
+
+  it("accepts a real Japanese translation and does not call it the same language", () => {
+    const cases = [
+      ["北海道我也没有去过", "北海道には行ったことがない"],
+      ["成功！", "成功した"],
+      ["真不错呢", "本当にいいね"],
+      ["哈哈哈哈的意思是wwwww", "wwwwwという意味だよ"],
+      ["chiyu Apex厉害吗", "chiyuのApexはすごい？"],
+      ["神社的话京都的有很多好看的地方", "神社なら京都にきれいな所がたくさんある"],
+      ["今年来了两次，还有一次是两年前", "今年は二回来た。もう一回は二年前だ"],
+    ] as const;
+    for (const [original, translation] of cases) {
+      assert.equal(textIsTargetLanguage(translation, "ja"), true, translation);
+      const parsed = parseModelContent(modelJson("ja", translation), "ja", original);
+      assert.equal(parsed.ok, true, original);
+      if (!parsed.ok) continue;
+      assert.equal(parsed.sameLanguage, false, original);
+      assert.equal(parsed.translation, translation);
+      assert.equal(parsed.sourceLang, "zh", original);
+      const next = applyTranslation({ ...sample, mine: false, text: original, targetLang: "ja" }, parsed);
+      assert.equal(next.text, original);
+      assert.equal(next.translation, translation);
+      assert.equal(next.sameLanguage, false);
+    }
+  });
+
+  it("leaves genuine Japanese unchanged, and rejects that Japanese when the target is Chinese", () => {
+    for (const text of ["こんにちは", "北海道には行ったことがない"]) {
+      const same = parseModelContent(modelJson("ja", text), "ja", text);
+      assert.equal(same.ok, true, text);
+      if (!same.ok) continue;
+      assert.equal(same.sameLanguage, true, text);
+      assert.equal(same.sourceLang, "ja", text);
+      assert.equal(parseModelContent(modelJson("ja", text), "zh", text).ok, false, text);
+    }
+  });
+
+  it("does not accept Chinese as an English translation", () => {
+    assert.equal(parseModelContent(modelJson("zh", "你好"), "en", "你好").ok, false);
+    const english = parseModelContent(modelJson("en", "Hello"), "en", "Hello");
+    assert.equal(english.ok, true);
+    if (!english.ok) return;
+    assert.equal(english.sameLanguage, true);
+    assert.equal(english.sourceLang, "en");
   });
 });
 

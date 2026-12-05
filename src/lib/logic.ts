@@ -339,6 +339,88 @@ export type ModelParse =
     }
   | { ok: false };
 
+/** 假名。日语必须有假名；成功、北海道这种共用汉字不算已经是日语。不含间隔号 ・。 */
+const KANA_RE = /[\u3041-\u3096\u309D\u309E\u30A1-\u30FA\u30FC-\u30FE\uFF66-\uFF9D]/;
+const HAN_RE = /[\u4E00-\u9FFF]/;
+const LATIN_RE = /[A-Za-z]/;
+/**
+ * 简体里不是日文新字体的字。句子里出现这些，就仍是中文。
+ * 不能因为模型把 sourceLang 写成 ja，或在末尾夹一个假名，就当成日语。
+ */
+const SIMPLIFIED_ONLY_RE =
+  /[这还没过对时说让从个东车门问间现发经长开关习语话请谢觉应给听见观吗么丽两爱头电书买鱼页飞饭儿产动无钱丝业样谁亿亚严为欢错厉们]/;
+/** 中日都有的字拼出的中文句式。没有简体专字时也要认出来。 */
+const CHINESE_PHRASES = ["的话", "的意思", "没有", "我也", "很多", "好看", "不错", "厉害", "哈哈", "什么", "怎么", "为什么", "真的", "有点", "不是"];
+
+function stripPlaceholders(text: string): string {
+  return text.replace(/⟦\d+⟧/g, "");
+}
+
+function analyzeText(text: string): { kana: boolean; han: boolean; latin: boolean; chinese: boolean } {
+  const stripped = stripPlaceholders(text);
+  const simplified = SIMPLIFIED_ONLY_RE.test(stripped);
+  const phrase = CHINESE_PHRASES.some((item) => stripped.includes(item));
+  return {
+    kana: KANA_RE.test(stripped),
+    han: HAN_RE.test(stripped),
+    latin: LATIN_RE.test(stripped),
+    chinese: simplified || phrase,
+  };
+}
+
+/** 从文字本身看语言。没有假名的汉字（含成功、北海道）算中文，不算日文。 */
+function scriptLanguage(text: string): Lang | null {
+  const info = analyzeText(text);
+  if (info.chinese) return "zh";
+  if (info.kana) return "ja";
+  if (info.han) return "zh";
+  if (info.latin) return "en";
+  return null;
+}
+
+export function textIsTargetLanguage(text: string, target: Lang): boolean {
+  const info = analyzeText(text);
+  if (target === "ja") return info.kana && !info.chinese;
+  if (target === "zh") return info.chinese || (info.han && !info.kana);
+  return info.latin && !info.han && !info.kana && !info.chinese;
+}
+
+function isScriptNeutral(text: string): boolean {
+  const info = analyzeText(text);
+  return !info.kana && !info.han && !info.latin && !info.chinese;
+}
+
+function reportedSourceLang(original: string, target: Lang, modelSource: string): SourceLang {
+  const script = scriptLanguage(original);
+  if (script) return script;
+  if (isLang(modelSource) && modelSource !== target) return modelSource;
+  return "unknown";
+}
+
+/**
+ * 译文必须写在要求的目标语言里。
+ * 模型自称 sourceLang 已是目标语言，或译文和原文相同，都不能单独放行。
+ * 只有原文本身就是目标语言时才可以原样留下；日语必须真有假名。
+ */
+export function judgeTranslation(original: string, target: Lang, sourceLang: string, translation: string): ModelParse {
+  const trimmedTranslation = translation.trim();
+  const trimmedOriginal = original.trim();
+  if (!trimmedTranslation) return { ok: false };
+
+  const identical = trimmedTranslation === trimmedOriginal;
+  const originalIsTarget = textIsTargetLanguage(trimmedOriginal, target);
+  const translationIsTarget = textIsTargetLanguage(trimmedTranslation, target);
+  const neutral = isScriptNeutral(trimmedOriginal) && isScriptNeutral(trimmedTranslation);
+  if (!translationIsTarget && !(neutral && identical)) return { ok: false };
+
+  return {
+    ok: true,
+    sourceLang: reportedSourceLang(trimmedOriginal, target, sourceLang),
+    translation,
+    sameLanguage: (originalIsTarget && identical) || (neutral && identical),
+  };
+}
+
 export function parseModelContent(raw: string, target: Lang, original: string): ModelParse {
   const trimmed = raw.trim().replace(/^```(?:json)?/i, "").replace(/```$/i, "").trim();
   const start = trimmed.indexOf("{");
@@ -355,10 +437,8 @@ export function parseModelContent(raw: string, target: Lang, original: string): 
   if (typeof record.translation !== "string" || record.translation.trim() === "") {
     return { ok: false };
   }
-  const sourceLang: SourceLang = isLang(record.sourceLang) ? record.sourceLang : "unknown";
-  const translation = record.translation;
-  const sameLanguage = sourceLang === target || translation.trim() === original.trim();
-  return { ok: true, sourceLang, translation, sameLanguage };
+  const sourceLang = isLang(record.sourceLang) ? record.sourceLang : "unknown";
+  return judgeTranslation(original, target, sourceLang, record.translation);
 }
 
 export function applyTranslation(message: ChatMessage, result: ModelParse): ChatMessage {

@@ -16,6 +16,8 @@ const {
   isUniqueViolation,
   maskEmoji,
   missingRelation,
+  buildTranslationPrompt,
+  judgeTranslation,
   parseModelContent,
   restoreEmoji,
   retentionCutoff,
@@ -595,7 +597,6 @@ async function handleAdminClear(res, body) {
 async function callQwen(text, targetLang) {
   const apiKey = process.env.QWEN_API_KEY;
   if (!apiKey) return { ok: false };
-  const targetName = targetLang === "zh" ? "Chinese" : targetLang === "ja" ? "Japanese" : "English";
   const response = await fetch(QWEN_URL, {
     method: "POST",
     headers: {
@@ -610,15 +611,7 @@ async function callQwen(text, targetLang) {
       messages: [
         {
           role: "system",
-          content: [
-            "You translate one chat message.",
-            `Target language: ${targetName}.`,
-            'Detect the source language as exactly one of: "zh", "ja", "en".',
-            "If the message is already in the target language, set translation to the original text unchanged.",
-            "Keep tokens like ⟦0⟧ unchanged and in the same place. Do not translate or drop them.",
-            'Return only JSON: {"sourceLang":"zh","translation":"..."}',
-            "No markdown and no extra words.",
-          ].join(" "),
+          content: buildTranslationPrompt(targetLang),
         },
         { role: "user", content: text },
       ],
@@ -670,15 +663,18 @@ async function handleTranslate(res, body) {
     };
   } else {
     const parsed = await callQwen(prepared.masked, targetLang);
-    if (parsed.ok) {
-      const translation = restoreEmoji(parsed.translation, prepared.tokens);
+    // 占位还原后再判一次。模型和“译文等于原文”都不能把中文存成日语译文。
+    const judged = parsed.ok
+      ? judgeTranslation(row.body, targetLang, parsed.sourceLang, restoreEmoji(parsed.translation, prepared.tokens))
+      : { ok: false };
+    if (judged.ok) {
       record = {
         message_id: id,
         target_lang: targetLang,
         status: "ok",
-        translation,
-        source_lang: parsed.sourceLang,
-        same_language: parsed.sourceLang === targetLang || translation.trim() === row.body.trim(),
+        translation: judged.translation,
+        source_lang: judged.sourceLang,
+        same_language: judged.sameLanguage,
         updated_at: new Date().toISOString(),
       };
     } else {
