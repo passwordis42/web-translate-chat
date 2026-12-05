@@ -165,6 +165,23 @@ function judgeTranslation(original, target, sourceLang, translation) {
   };
 }
 
+/**
+ * 已经存下来的译文再过一遍接受规则。
+ * 现在过不了的不往外给（调用方当成还没有译文，网页会重新请求 /translate）。
+ * 仍然合格的原样返回，不因为函数更新了就重译。失败记录保持失败，避免反复自动重试。
+ * 这里只判断，不写数据库。
+ */
+function serveStoredTranslation(original, stored) {
+  if (!stored) return null;
+  if (stored.status !== "ok") return stored;
+  const target = stored.target_lang;
+  const text = stored.translation;
+  if (!validateLang(target) || typeof text !== "string" || text.trim() === "") return null;
+  const judged = judgeTranslation(original, target, stored.source_lang || "unknown", text);
+  if (!judged.ok) return null;
+  return stored;
+}
+
 function buildTranslationPrompt(targetLang) {
   const targetName = targetLang === "zh" ? "Chinese" : targetLang === "ja" ? "Japanese" : "English";
   return [
@@ -346,6 +363,7 @@ module.exports = {
   retentionCutoff,
   textIsTargetLanguage,
   judgeTranslation,
+  serveStoredTranslation,
   buildTranslationPrompt,
   parseModelContent,
   routePath,

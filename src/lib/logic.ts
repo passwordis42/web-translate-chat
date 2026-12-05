@@ -497,10 +497,32 @@ function finishStored(message: ChatMessage): ChatMessage {
   return next;
 }
 
+/** 存着的成功译文还过不过现在的接受规则。过不了就要重新翻译，合格的不动。 */
+export function storedTranslationAccepted(
+  original: string,
+  target: Lang,
+  sourceLang: string,
+  translation: string | null,
+): boolean {
+  if (typeof translation !== "string" || translation.trim() === "") return false;
+  return judgeTranslation(original, target, sourceLang, translation).ok;
+}
+
+/**
+ * 这台浏览器里已经收下的坏译文改回待译，好让现有的待译流程再请求 /translate。
+ * 自己的消息和纯表情不动。合格的译文原样留下。
+ */
+function dropStaleTranslation(message: ChatMessage): ChatMessage {
+  if (message.mine || message.kind === "join" || isEmojiOnly(message.text)) return message;
+  if (message.status !== "ok" || !message.translation) return message;
+  if (storedTranslationAccepted(message.text, message.targetLang, message.sourceLang, message.translation)) return message;
+  return { ...message, status: "pending", translation: null, sameLanguage: false, sourceLang: "unknown" };
+}
+
 /** 刷新中断的发送或翻译没有结果。原文留下，方便用同一个 ID 重试。 */
 export function normalizeStored(data: unknown): ChatMessage[] {
   if (!Array.isArray(data)) return [];
-  return data.filter(isMessage).map((message) => finishStored(message));
+  return data.filter(isMessage).map((message) => dropStaleTranslation(finishStored(message)));
 }
 
 function viewedTranslation(item: RemoteMessage, viewerLang: Lang, mine: boolean): Pick<
@@ -518,6 +540,15 @@ function viewedTranslation(item: RemoteMessage, viewerLang: Lang, mine: boolean)
   }
   const translation = item.translation;
   if (translation && translation.targetLang === viewerLang && translation.status === "ok" && translation.text) {
+    if (!storedTranslationAccepted(item.text, viewerLang, translation.sourceLang, translation.text)) {
+      return {
+        targetLang: viewerLang,
+        status: "pending",
+        translation: null,
+        sourceLang: "unknown",
+        sameLanguage: false,
+      };
+    }
     return {
       targetLang: viewerLang,
       status: "ok",

@@ -18,6 +18,7 @@ const {
   missingRelation,
   buildTranslationPrompt,
   judgeTranslation,
+  serveStoredTranslation,
   parseModelContent,
   restoreEmoji,
   retentionCutoff,
@@ -88,6 +89,8 @@ function readJson(req) {
 }
 
 function toMessage(row, translation, reactions) {
+  // 旧的 chat_translations 行也要过接受规则。不合格就不当作已有译文，网页会再请求翻译。
+  const served = serveStoredTranslation(row.body, translation);
   return {
     id: row.id,
     seq: Number(row.seq),
@@ -96,13 +99,13 @@ function toMessage(row, translation, reactions) {
     authorName: row.sender_name || null,
     kind: row.kind === "join" ? "join" : "text",
     reactions: Array.isArray(reactions) ? reactions : [],
-    translation: translation
+    translation: served
       ? {
-          status: translation.status,
-          text: translation.translation,
-          sourceLang: translation.source_lang || "unknown",
-          sameLanguage: Boolean(translation.same_language),
-          targetLang: translation.target_lang,
+          status: served.status,
+          text: served.translation,
+          sourceLang: served.source_lang || "unknown",
+          sameLanguage: Boolean(served.same_language),
+          targetLang: served.target_lang,
         }
       : null,
   };
@@ -647,6 +650,14 @@ async function handleTranslate(res, body) {
   }
   if (row.kind === "join") {
     sendJson(res, 400, { ok: false, error: "not_translatable" });
+    return;
+  }
+  const existing = await loadTranslations(db, [id], targetLang);
+  const kept = serveStoredTranslation(row.body, existing.get(id) || null);
+  if (kept && kept.status === "ok") {
+    const reactionRows = await loadReactionRows(db, groupCode);
+    const summary = reactionRows == null ? null : summarizeReactions(reactionRows, null);
+    sendJson(res, 200, { ok: true, message: toMessage(row, kept, reactionsOn(summary, id)) });
     return;
   }
   const prepared = isEmojiOnly(row.body) ? null : maskEmoji(row.body);

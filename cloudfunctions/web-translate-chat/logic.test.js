@@ -21,6 +21,7 @@ const {
   buildTranslationPrompt,
   judgeTranslation,
   parseModelContent,
+  serveStoredTranslation,
   restoreEmoji,
   textIsTargetLanguage,
   retentionCutoff,
@@ -286,5 +287,63 @@ describe("translation direction", () => {
       src.includes("If the message is already in the target language, set translation to the original text unchanged."),
       false,
     );
+  });
+});
+
+function storedJa(translation, sourceLang, sameLanguage) {
+  return {
+    status: "ok",
+    translation,
+    source_lang: sourceLang,
+    same_language: sameLanguage,
+    target_lang: "ja",
+  };
+}
+
+describe("stale stored translations", () => {
+  it("does not serve a stored Japanese target that is still Chinese", () => {
+    const cases = [
+      ["成功！", "成功！", "ja", true],
+      ["成功", "成功", "ja", true],
+      ["北海道我也没有去过", "北海道我也没有去过", "ja", true],
+      ["神社的话京都的有很多好看的地方", "神社的话京都的有很多好看的地方", "ja", true],
+      ["真不错呢", "真不错呢", "zh", true],
+      ["今年来了两次，还有一次是两年前", "今年已经来过两次了，还有一次是两年前", "zh", false],
+      ["哈哈哈哈的意思是wwwww", "哈哈哈哈的意思是wwwwwね", "ja", false],
+      ["今年来了两次，还有一次是两年前", "今年来了两次，还有一次是两年前ね", "ja", false],
+      ["chiyu Apex厉害吗", "chiyu Apex厉害吗", "zh", true],
+    ];
+    for (const [original, translation, sourceLang, sameLanguage] of cases) {
+      assert.equal(serveStoredTranslation(original, storedJa(translation, sourceLang, sameLanguage)), null, original);
+    }
+  });
+
+  it("keeps a stored translation that still passes, and keeps a failed row as failed", () => {
+    const translated = storedJa("北海道には行ったことがない", "zh", false);
+    assert.equal(serveStoredTranslation("北海道我也没有去过", translated), translated);
+    const same = storedJa("こんにちは", "ja", true);
+    assert.equal(serveStoredTranslation("こんにちは", same), same);
+    const paraphrased = storedJa("本当にいいね", "zh", false);
+    assert.equal(serveStoredTranslation("真不错呢", paraphrased), paraphrased);
+    const failed = { status: "failed", translation: null, source_lang: null, same_language: false, target_lang: "ja" };
+    assert.equal(serveStoredTranslation("真不错呢", failed), failed);
+    assert.equal(serveStoredTranslation("真不错呢", null), null);
+  });
+
+  it("checks stored rows on read and before calling the model again, without writing on poll", () => {
+    const src = fs.readFileSync(path.join(__dirname, "index.js"), "utf8");
+    const toMessage = src.slice(src.indexOf("function toMessage"), src.indexOf("async function purgeExpired"));
+    const poll = src.slice(src.indexOf("async function handlePoll"), src.indexOf("async function handleEvents"));
+    const events = src.slice(src.indexOf("async function handleEvents"), src.indexOf("async function handleJoin"));
+    const translate = src.slice(src.indexOf("async function handleTranslate"), src.indexOf("const server"));
+    assert.match(toMessage, /serveStoredTranslation\(row\.body, translation\)/);
+    assert.equal(poll.includes("upsert"), false);
+    assert.equal(poll.includes("callQwen"), false);
+    assert.equal(events.includes("upsert"), false);
+    assert.equal(events.includes("callQwen"), false);
+    const serveAt = translate.indexOf("serveStoredTranslation");
+    const qwenAt = translate.indexOf("callQwen");
+    assert.ok(serveAt >= 0 && qwenAt > serveAt);
+    assert.match(translate, /kept\.status === "ok"/);
   });
 });
