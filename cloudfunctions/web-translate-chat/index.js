@@ -16,6 +16,9 @@ const {
   isUniqueViolation,
   maskEmoji,
   missingRelation,
+  buildTranslationPrompt,
+  judgeTranslation,
+  serveStoredTranslation,
   parseModelContent,
   restoreEmoji,
   retentionCutoff,
@@ -86,6 +89,8 @@ function readJson(req) {
 }
 
 function toMessage(row, translation, reactions) {
+  // 旧的 chat_translations 行也要过接受规则。不合格就不当作已有译文，网页会再请求翻译。
+  const served = serveStoredTranslation(row.body, translation);
   return {
     id: row.id,
     seq: Number(row.seq),
@@ -94,13 +99,13 @@ function toMessage(row, translation, reactions) {
     authorName: row.sender_name || null,
     kind: row.kind === "join" ? "join" : "text",
     reactions: Array.isArray(reactions) ? reactions : [],
-    translation: translation
+    translation: served
       ? {
-          status: translation.status,
-          text: translation.translation,
-          sourceLang: translation.source_lang || "unknown",
-          sameLanguage: Boolean(translation.same_language),
-          targetLang: translation.target_lang,
+          status: served.status,
+          text: served.translation,
+          sourceLang: served.source_lang || "unknown",
+          sameLanguage: Boolean(served.same_language),
+          targetLang: served.target_lang,
         }
       : null,
   };
@@ -595,7 +600,6 @@ async function handleAdminClear(res, body) {
 async function callQwen(text, targetLang) {
   const apiKey = process.env.QWEN_API_KEY;
   if (!apiKey) return { ok: false };
-  const targetName = targetLang === "zh" ? "Chinese" : targetLang === "ja" ? "Japanese" : "English";
   const response = await fetch(QWEN_URL, {
     method: "POST",
     headers: {
@@ -610,15 +614,7 @@ async function callQwen(text, targetLang) {
       messages: [
         {
           role: "system",
-          content: [
-            "You translate one chat message.",
-            `Target language: ${targetName}.`,
-            'Detect the source language as exactly one of: "zh", "ja", "en".',
-            "If the message is already in the target language, set translation to the original text unchanged.",
-            "Keep tokens like ⟦0⟧ unchanged and in the same place. Do not translate or drop them.",
-            'Return only JSON: {"sourceLang":"zh","translation":"..."}',
-            "No markdown and no extra words.",
-          ].join(" "),
+          content: buildTranslationPrompt(targetLang),
         },
         { role: "user", content: text },
       ],
@@ -656,6 +652,14 @@ async function handleTranslate(res, body) {
     sendJson(res, 400, { ok: false, error: "not_translatable" });
     return;
   }
+  const existing = await loadTranslations(db, [id], targetLang);
+  const kept = serveStoredTranslation(row.body, existing.get(id) || null);
+  if (kept && kept.status === "ok") {
+    const reactionRows = await loadReactionRows(db, groupCode);
+    const summary = reactionRows == null ? null : summarizeReactions(reactionRows, null);
+    sendJson(res, 200, { ok: true, message: toMessage(row, kept, reactionsOn(summary, id)) });
+    return;
+  }
   const prepared = isEmojiOnly(row.body) ? null : maskEmoji(row.body);
   let record;
   if (!prepared) {
@@ -670,15 +674,18 @@ async function handleTranslate(res, body) {
     };
   } else {
     const parsed = await callQwen(prepared.masked, targetLang);
-    if (parsed.ok) {
-      const translation = restoreEmoji(parsed.translation, prepared.tokens);
+    // 占位还原后再判一次。模型和“译文等于原文”都不能把中文存成日语译文。
+    const judged = parsed.ok
+      ? judgeTranslation(row.body, targetLang, parsed.sourceLang, restoreEmoji(parsed.translation, prepared.tokens))
+      : { ok: false };
+    if (judged.ok) {
       record = {
         message_id: id,
         target_lang: targetLang,
         status: "ok",
-        translation,
-        source_lang: parsed.sourceLang,
-        same_language: parsed.sourceLang === targetLang || translation.trim() === row.body.trim(),
+        translation: judged.translation,
+        source_lang: judged.sourceLang,
+        same_language: judged.sameLanguage,
         updated_at: new Date().toISOString(),
       };
     } else {

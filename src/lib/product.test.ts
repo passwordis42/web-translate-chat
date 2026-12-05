@@ -22,6 +22,7 @@ import {
   messagesForViewerLanguage,
   normalizeStored,
   parseModelContent,
+  textIsTargetLanguage,
   readCodeEntry,
   readCodeFromCookie,
   restoreEmoji,
@@ -177,6 +178,215 @@ describe("messages", () => {
     assert.equal(stored.length, 1);
     assert.equal(stored[0]?.text, "Hello");
     assert.equal(stored[0]?.status, "failed");
+  });
+});
+
+function modelJson(sourceLang: string, translation: string): string {
+  return JSON.stringify({ sourceLang, translation });
+}
+
+describe("translation direction", () => {
+  it("does not treat shared kanji or Chinese sentences with Japanese names as Japanese", () => {
+    for (const text of ["成功！", "成功", "北海道我也没有去过", "神社的话京都的有很多好看的地方"]) {
+      assert.equal(textIsTargetLanguage(text, "ja"), false, text);
+      assert.equal(textIsTargetLanguage(text, "zh"), true, text);
+      const parsed = parseModelContent(modelJson("ja", text), "ja", text);
+      assert.equal(parsed.ok, false, text);
+      const next = applyTranslation({ ...sample, mine: false, text }, parsed);
+      assert.equal(next.text, text);
+      assert.equal(next.translation, null);
+      assert.equal(next.status, "failed");
+    }
+  });
+
+  it("rejects Chinese output for a Japanese target even when sourceLang is zh", () => {
+    const cases = [
+      ["今年来了两次，还有一次是两年前", "今年已经来过两次了，还有一次是两年前"],
+      ["真不错呢", "真不错呢"],
+      ["哈哈哈哈的意思是wwwww", "哈哈哈哈的意思是wwwww"],
+      ["chiyu Apex厉害吗", "chiyu Apex厉害吗"],
+      ["chiyu Apex厉害吗", "chiyu Apex厉害不厉害"],
+    ] as const;
+    for (const [original, translation] of cases) {
+      const parsed = parseModelContent(modelJson("zh", translation), "ja", original);
+      assert.equal(parsed.ok, false, original);
+    }
+  });
+
+  it("rejects Chinese that only picked up a kana token", () => {
+    for (const text of ["哈哈哈哈的意思是wwwwwね", "今年来了两次，还有一次是两年前ね"]) {
+      assert.equal(parseModelContent(modelJson("ja", text), "ja", text).ok, false, text);
+    }
+  });
+
+  it("accepts a real Japanese translation and does not call it the same language", () => {
+    const cases = [
+      ["北海道我也没有去过", "北海道には行ったことがない"],
+      ["成功！", "成功した"],
+      ["真不错呢", "本当にいいね"],
+      ["哈哈哈哈的意思是wwwww", "wwwwwという意味だよ"],
+      ["chiyu Apex厉害吗", "chiyuのApexはすごい？"],
+      ["神社的话京都的有很多好看的地方", "神社なら京都にきれいな所がたくさんある"],
+      ["今年来了两次，还有一次是两年前", "今年は二回来た。もう一回は二年前だ"],
+    ] as const;
+    for (const [original, translation] of cases) {
+      assert.equal(textIsTargetLanguage(translation, "ja"), true, translation);
+      const parsed = parseModelContent(modelJson("ja", translation), "ja", original);
+      assert.equal(parsed.ok, true, original);
+      if (!parsed.ok) continue;
+      assert.equal(parsed.sameLanguage, false, original);
+      assert.equal(parsed.translation, translation);
+      assert.equal(parsed.sourceLang, "zh", original);
+      const next = applyTranslation({ ...sample, mine: false, text: original, targetLang: "ja" }, parsed);
+      assert.equal(next.text, original);
+      assert.equal(next.translation, translation);
+      assert.equal(next.sameLanguage, false);
+    }
+  });
+
+  it("leaves genuine Japanese unchanged, and rejects that Japanese when the target is Chinese", () => {
+    for (const text of ["こんにちは", "北海道には行ったことがない"]) {
+      const same = parseModelContent(modelJson("ja", text), "ja", text);
+      assert.equal(same.ok, true, text);
+      if (!same.ok) continue;
+      assert.equal(same.sameLanguage, true, text);
+      assert.equal(same.sourceLang, "ja", text);
+      assert.equal(parseModelContent(modelJson("ja", text), "zh", text).ok, false, text);
+    }
+  });
+
+  it("does not accept Chinese as an English translation", () => {
+    assert.equal(parseModelContent(modelJson("zh", "你好"), "en", "你好").ok, false);
+    const english = parseModelContent(modelJson("en", "Hello"), "en", "Hello");
+    assert.equal(english.ok, true);
+    if (!english.ok) return;
+    assert.equal(english.sameLanguage, true);
+    assert.equal(english.sourceLang, "en");
+  });
+});
+
+function storedJaMessage(original: string, translation: string, sourceLang: "zh" | "ja", sameLanguage: boolean) {
+  return {
+    id: `stale-${original}`,
+    seq: 8,
+    text: original,
+    createdAt: "2026-12-05T08:00:00.000Z",
+    translation: {
+      status: "ok" as const,
+      text: translation,
+      sourceLang,
+      sameLanguage,
+      targetLang: "ja" as const,
+    },
+  };
+}
+
+describe("stale stored translations", () => {
+  const staleCases = [
+    ["成功！", "成功！", "ja", true],
+    ["成功", "成功", "ja", true],
+    ["北海道我也没有去过", "北海道我也没有去过", "ja", true],
+    ["神社的话京都的有很多好看的地方", "神社的话京都的有很多好看的地方", "ja", true],
+    ["真不错呢", "真不错呢", "zh", true],
+    ["今年来了两次，还有一次是两年前", "今年已经来过两次了，还有一次是两年前", "zh", false],
+    ["哈哈哈哈的意思是wwwww", "哈哈哈哈的意思是wwwwwね", "ja", false],
+    ["今年来了两次，还有一次是两年前", "今年来了两次，还有一次是两年前ね", "ja", false],
+    ["chiyu Apex厉害吗", "chiyu Apex厉害吗", "zh", true],
+  ] as const;
+
+  it("invalidates a stored Japanese target that is still Chinese and asks for a translation again", () => {
+    for (const [original, translation, sourceLang, sameLanguage] of staleCases) {
+      const remote = storedJaMessage(original, translation, sourceLang, sameLanguage);
+      const merged = mergeRelayMessages([], [remote], new Set(), "ja");
+      assert.equal(merged.messages[0]?.status, "pending", original);
+      assert.equal(merged.messages[0]?.translation, null, original);
+      assert.equal(shouldRequestTranslation(merged.messages[0]!), true, original);
+      const cached = normalizeStored([
+        {
+          ...sample,
+          id: `local-${original}`,
+          mine: false,
+          text: original,
+          sourceLang,
+          translation,
+          targetLang: "ja",
+          status: "ok",
+          sameLanguage,
+          delivery: "sent",
+          seq: 8,
+        },
+      ]);
+      assert.equal(cached[0]?.status, "pending", original);
+      assert.equal(cached[0]?.translation, null, original);
+      assert.equal(shouldRequestTranslation(cached[0]!), true, original);
+    }
+  });
+
+  it("keeps a genuine Japanese translation and does not request it again", () => {
+    const remote = storedJaMessage("北海道我也没有去过", "北海道には行ったことがない", "zh", false);
+    const merged = mergeRelayMessages([], [remote], new Set(), "ja");
+    assert.equal(merged.messages[0]?.status, "ok");
+    assert.equal(merged.messages[0]?.translation, "北海道には行ったことがない");
+    assert.equal(merged.messages[0]?.sameLanguage, false);
+    assert.equal(shouldRequestTranslation(merged.messages[0]!), false);
+    const cached = normalizeStored([
+      {
+        ...sample,
+        mine: false,
+        text: "真不错呢",
+        sourceLang: "zh",
+        translation: "本当にいいね",
+        targetLang: "ja",
+        status: "ok",
+        sameLanguage: false,
+        delivery: "sent",
+        seq: 9,
+      },
+    ]);
+    assert.equal(cached[0]?.status, "ok");
+    assert.equal(cached[0]?.translation, "本当にいいね");
+    assert.equal(shouldRequestTranslation(cached[0]!), false);
+    const already = normalizeStored([
+      {
+        ...sample,
+        mine: false,
+        text: "こんにちは",
+        sourceLang: "ja",
+        translation: "こんにちは",
+        targetLang: "ja",
+        status: "ok",
+        sameLanguage: true,
+        delivery: "sent",
+        seq: 10,
+      },
+    ]);
+    assert.equal(already[0]?.status, "ok");
+    assert.equal(already[0]?.translation, "こんにちは");
+    assert.equal(already[0]?.sameLanguage, true);
+    assert.equal(shouldRequestTranslation(already[0]!), false);
+  });
+
+  it("does not add a translation layer for the sender's own message or a pure-emoji message", () => {
+    const own = storedJaMessage("真不错呢", "真不错呢", "ja", true);
+    const merged = mergeRelayMessages([], [own], new Set([own.id]), "ja");
+    assert.equal(merged.messages[0]?.mine, true);
+    assert.equal(merged.messages[0]?.translation, null);
+    assert.equal(shouldRequestTranslation(merged.messages[0]!), false);
+    const emoji = normalizeStored([
+      {
+        ...sample,
+        mine: false,
+        text: "🎉✨",
+        translation: "🎉✨",
+        targetLang: "ja",
+        status: "ok",
+        sameLanguage: true,
+        delivery: "sent",
+        seq: 11,
+      },
+    ]);
+    assert.equal(emoji[0]?.status, "ok");
+    assert.equal(shouldRequestTranslation(emoji[0]!), false);
   });
 });
 

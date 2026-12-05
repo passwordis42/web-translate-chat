@@ -18,8 +18,12 @@ const {
   normalizeId,
   normalizeName,
   normalizeText,
+  buildTranslationPrompt,
+  judgeTranslation,
   parseModelContent,
+  serveStoredTranslation,
   restoreEmoji,
+  textIsTargetLanguage,
   retentionCutoff,
   routePath,
   summarizeReactions,
@@ -169,5 +173,177 @@ describe("relay rules", () => {
     assert.equal(clearedAtOf(null), null);
     assert.equal(clearedAtOf([{ id: 3, cleared_at: null }]), null);
     assert.equal(clearedAtOf([{ id: 3, cleared_at: "2026-12-05T06:40:00+08:00" }]), "2026-12-04T22:40:00.000Z");
+  });
+});
+
+function modelJson(sourceLang, translation) {
+  return JSON.stringify({ sourceLang, translation });
+}
+
+describe("translation direction", () => {
+  it("does not treat shared kanji or Chinese sentences with Japanese names as Japanese", () => {
+    for (const text of ["成功！", "成功", "北海道我也没有去过", "神社的话京都的有很多好看的地方"]) {
+      assert.equal(textIsTargetLanguage(text, "ja"), false, text);
+      assert.equal(textIsTargetLanguage(text, "zh"), true, text);
+      const parsed = parseModelContent(modelJson("ja", text), "ja", text);
+      assert.equal(parsed.ok, false, text);
+    }
+  });
+
+  it("rejects Chinese output for a Japanese target even when sourceLang is zh", () => {
+    const cases = [
+      ["今年来了两次，还有一次是两年前", "今年已经来过两次了，还有一次是两年前"],
+      ["真不错呢", "真不错呢"],
+      ["哈哈哈哈的意思是wwwww", "哈哈哈哈的意思是wwwww"],
+      ["chiyu Apex厉害吗", "chiyu Apex厉害吗"],
+      ["chiyu Apex厉害吗", "chiyu Apex厉害不厉害"],
+    ];
+    for (const [original, translation] of cases) {
+      const parsed = parseModelContent(modelJson("zh", translation), "ja", original);
+      assert.equal(parsed.ok, false, original);
+    }
+  });
+
+  it("rejects Chinese that only picked up a kana token", () => {
+    for (const text of ["哈哈哈哈的意思是wwwwwね", "今年来了两次，还有一次是两年前ね"]) {
+      const parsed = parseModelContent(modelJson("ja", text), "ja", text);
+      assert.equal(parsed.ok, false, text);
+    }
+  });
+
+  it("accepts a real Japanese translation and does not call it the same language", () => {
+    const cases = [
+      ["北海道我也没有去过", "北海道には行ったことがない"],
+      ["成功！", "成功した"],
+      ["真不错呢", "本当にいいね"],
+      ["哈哈哈哈的意思是wwwww", "wwwwwという意味だよ"],
+      ["chiyu Apex厉害吗", "chiyuのApexはすごい？"],
+      ["神社的话京都的有很多好看的地方", "神社なら京都にきれいな所がたくさんある"],
+      ["今年来了两次，还有一次是两年前", "今年は二回来た。もう一回は二年前だ"],
+    ];
+    for (const [original, translation] of cases) {
+      assert.equal(textIsTargetLanguage(translation, "ja"), true, translation);
+      const parsed = parseModelContent(modelJson("ja", translation), "ja", original);
+      assert.equal(parsed.ok, true, original);
+      assert.equal(parsed.sameLanguage, false, original);
+      assert.equal(parsed.translation, translation);
+      assert.equal(parsed.sourceLang, "zh", original);
+    }
+  });
+
+  it("leaves genuine Japanese unchanged, and rejects that Japanese when the target is Chinese", () => {
+    for (const text of ["こんにちは", "北海道には行ったことがない"]) {
+      const same = parseModelContent(modelJson("ja", text), "ja", text);
+      assert.equal(same.ok, true, text);
+      assert.equal(same.sameLanguage, true, text);
+      assert.equal(same.sourceLang, "ja", text);
+      const copied = parseModelContent(modelJson("ja", text), "zh", text);
+      assert.equal(copied.ok, false, text);
+    }
+    const judged = judgeTranslation("こんにちは 😊", "ja", "ja", "こんにちは 😊");
+    assert.equal(judged.ok, true);
+    assert.equal(judged.sameLanguage, true);
+    const copiedWithEmoji = judgeTranslation("吃饭了没有 😊", "ja", "ja", "吃饭了没有 😊");
+    assert.equal(copiedWithEmoji.ok, false);
+    const translatedWithEmoji = judgeTranslation("吃饭了没有 😊", "ja", "zh", "ご飯食べた？ 😊");
+    assert.equal(translatedWithEmoji.ok, true);
+    assert.equal(translatedWithEmoji.sameLanguage, false);
+    assert.equal(translatedWithEmoji.sourceLang, "zh");
+    assert.equal(translatedWithEmoji.translation, "ご飯食べた？ 😊");
+  });
+
+  it("does not accept Chinese as an English translation", () => {
+    assert.equal(parseModelContent(modelJson("zh", "你好"), "en", "你好").ok, false);
+    const english = parseModelContent(modelJson("en", "Hello"), "en", "Hello");
+    assert.equal(english.ok, true);
+    assert.equal(english.sameLanguage, true);
+    assert.equal(english.sourceLang, "en");
+  });
+
+  it("tells the model to translate into the target language", () => {
+    const japanese = buildTranslationPrompt("ja");
+    assert.match(japanese, /Target language: Japanese/);
+    assert.match(japanese, /Do not return Chinese/);
+    assert.match(japanese, /成功/);
+    assert.match(japanese, /北海道/);
+    assert.match(japanese, /神社/);
+    assert.match(japanese, /京都/);
+    assert.match(japanese, /kana/);
+    assert.doesNotMatch(
+      japanese,
+      /If the message is already in the target language, set translation to the original text unchanged/,
+    );
+    const chinese = buildTranslationPrompt("zh");
+    assert.match(chinese, /Target language: Chinese/);
+    assert.match(chinese, /Do not return Japanese/);
+    const english = buildTranslationPrompt("en");
+    assert.match(english, /Do not return Chinese or Japanese/);
+
+    const src = fs.readFileSync(path.join(__dirname, "index.js"), "utf8");
+    assert.match(src, /buildTranslationPrompt\(targetLang\)/);
+    assert.match(src, /judgeTranslation\(/);
+    assert.equal(src.includes("parsed.sourceLang === targetLang || translation.trim() === row.body.trim()"), false);
+    assert.equal(
+      src.includes("If the message is already in the target language, set translation to the original text unchanged."),
+      false,
+    );
+  });
+});
+
+function storedJa(translation, sourceLang, sameLanguage) {
+  return {
+    status: "ok",
+    translation,
+    source_lang: sourceLang,
+    same_language: sameLanguage,
+    target_lang: "ja",
+  };
+}
+
+describe("stale stored translations", () => {
+  it("does not serve a stored Japanese target that is still Chinese", () => {
+    const cases = [
+      ["成功！", "成功！", "ja", true],
+      ["成功", "成功", "ja", true],
+      ["北海道我也没有去过", "北海道我也没有去过", "ja", true],
+      ["神社的话京都的有很多好看的地方", "神社的话京都的有很多好看的地方", "ja", true],
+      ["真不错呢", "真不错呢", "zh", true],
+      ["今年来了两次，还有一次是两年前", "今年已经来过两次了，还有一次是两年前", "zh", false],
+      ["哈哈哈哈的意思是wwwww", "哈哈哈哈的意思是wwwwwね", "ja", false],
+      ["今年来了两次，还有一次是两年前", "今年来了两次，还有一次是两年前ね", "ja", false],
+      ["chiyu Apex厉害吗", "chiyu Apex厉害吗", "zh", true],
+    ];
+    for (const [original, translation, sourceLang, sameLanguage] of cases) {
+      assert.equal(serveStoredTranslation(original, storedJa(translation, sourceLang, sameLanguage)), null, original);
+    }
+  });
+
+  it("keeps a stored translation that still passes, and keeps a failed row as failed", () => {
+    const translated = storedJa("北海道には行ったことがない", "zh", false);
+    assert.equal(serveStoredTranslation("北海道我也没有去过", translated), translated);
+    const same = storedJa("こんにちは", "ja", true);
+    assert.equal(serveStoredTranslation("こんにちは", same), same);
+    const paraphrased = storedJa("本当にいいね", "zh", false);
+    assert.equal(serveStoredTranslation("真不错呢", paraphrased), paraphrased);
+    const failed = { status: "failed", translation: null, source_lang: null, same_language: false, target_lang: "ja" };
+    assert.equal(serveStoredTranslation("真不错呢", failed), failed);
+    assert.equal(serveStoredTranslation("真不错呢", null), null);
+  });
+
+  it("checks stored rows on read and before calling the model again, without writing on poll", () => {
+    const src = fs.readFileSync(path.join(__dirname, "index.js"), "utf8");
+    const toMessage = src.slice(src.indexOf("function toMessage"), src.indexOf("async function purgeExpired"));
+    const poll = src.slice(src.indexOf("async function handlePoll"), src.indexOf("async function handleEvents"));
+    const events = src.slice(src.indexOf("async function handleEvents"), src.indexOf("async function handleJoin"));
+    const translate = src.slice(src.indexOf("async function handleTranslate"), src.indexOf("const server"));
+    assert.match(toMessage, /serveStoredTranslation\(row\.body, translation\)/);
+    assert.equal(poll.includes("upsert"), false);
+    assert.equal(poll.includes("callQwen"), false);
+    assert.equal(events.includes("upsert"), false);
+    assert.equal(events.includes("callQwen"), false);
+    const serveAt = translate.indexOf("serveStoredTranslation");
+    const qwenAt = translate.indexOf("callQwen");
+    assert.ok(serveAt >= 0 && qwenAt > serveAt);
+    assert.match(translate, /kept\.status === "ok"/);
   });
 });

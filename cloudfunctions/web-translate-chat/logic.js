@@ -79,6 +79,131 @@ function retentionCutoff(nowMs) {
   return new Date(nowMs - RETENTION_MS).toISOString();
 }
 
+/** 假名。日语必须有假名；成功、北海道这种共用汉字不算已经是日语。不含间隔号 ・。 */
+const KANA_RE = /[\u3041-\u3096\u309D\u309E\u30A1-\u30FA\u30FC-\u30FE\uFF66-\uFF9D]/;
+const HAN_RE = /[\u4E00-\u9FFF]/;
+const LATIN_RE = /[A-Za-z]/;
+/**
+ * 简体里不是日文新字体的字。句子里出现这些，就仍是中文。
+ * 不能因为模型把 sourceLang 写成 ja，或在末尾夹一个假名，就当成日语。
+ */
+const SIMPLIFIED_ONLY_RE =
+  /[这还没过对时说让从个东车门问间现发经长开关习语话请谢觉应给听见观吗么丽两爱头电书买鱼页飞饭儿产动无钱丝业样谁亿亚严为欢错厉们]/;
+/** 中日都有的字拼出的中文句式。没有简体专字时也要认出来。 */
+const CHINESE_PHRASES = ["的话", "的意思", "没有", "我也", "很多", "好看", "不错", "厉害", "哈哈", "什么", "怎么", "为什么", "真的", "有点", "不是"];
+
+function stripPlaceholders(text) {
+  return String(text ?? "").replace(/⟦\d+⟧/g, "");
+}
+
+function analyzeText(text) {
+  const stripped = stripPlaceholders(text);
+  const simplified = SIMPLIFIED_ONLY_RE.test(stripped);
+  const phrase = CHINESE_PHRASES.some((item) => stripped.includes(item));
+  return {
+    kana: KANA_RE.test(stripped),
+    han: HAN_RE.test(stripped),
+    latin: LATIN_RE.test(stripped),
+    chinese: simplified || phrase,
+  };
+}
+
+/** 从文字本身看语言。没有假名的汉字（含成功、北海道）算中文，不算日文。 */
+function scriptLanguage(text) {
+  const info = analyzeText(text);
+  if (info.chinese) return "zh";
+  if (info.kana) return "ja";
+  if (info.han) return "zh";
+  if (info.latin) return "en";
+  return null;
+}
+
+function textIsTargetLanguage(text, target) {
+  const info = analyzeText(text);
+  if (target === "ja") return info.kana && !info.chinese;
+  if (target === "zh") return info.chinese || (info.han && !info.kana);
+  if (target === "en") return info.latin && !info.han && !info.kana && !info.chinese;
+  return false;
+}
+
+function isScriptNeutral(text) {
+  const info = analyzeText(text);
+  return !info.kana && !info.han && !info.latin && !info.chinese;
+}
+
+function reportedSourceLang(original, target, modelSource) {
+  const script = scriptLanguage(original);
+  if (script) return script;
+  if (LANGS.has(modelSource) && modelSource !== target) return modelSource;
+  return "unknown";
+}
+
+/**
+ * 译文必须写在要求的目标语言里。
+ * 模型自称 sourceLang 已是目标语言，或译文和原文相同，都不能单独放行。
+ * 只有原文本身就是目标语言时才可以原样留下；日语必须真有假名。
+ */
+function judgeTranslation(original, target, sourceLang, translation) {
+  const translationText = String(translation ?? "");
+  const originalText = String(original ?? "");
+  const trimmedTranslation = translationText.trim();
+  const trimmedOriginal = originalText.trim();
+  if (!trimmedTranslation) return { ok: false };
+
+  const identical = trimmedTranslation === trimmedOriginal;
+  const originalIsTarget = textIsTargetLanguage(trimmedOriginal, target);
+  const translationIsTarget = textIsTargetLanguage(trimmedTranslation, target);
+  const neutral = isScriptNeutral(trimmedOriginal) && isScriptNeutral(trimmedTranslation);
+  if (!translationIsTarget && !(neutral && identical)) return { ok: false };
+
+  const modelSource = LANGS.has(sourceLang) ? sourceLang : "unknown";
+  return {
+    ok: true,
+    sourceLang: reportedSourceLang(trimmedOriginal, target, modelSource),
+    translation: translationText,
+    sameLanguage: (originalIsTarget && identical) || (neutral && identical),
+  };
+}
+
+/**
+ * 已经存下来的译文再过一遍接受规则。
+ * 现在过不了的不往外给（调用方当成还没有译文，网页会重新请求 /translate）。
+ * 仍然合格的原样返回，不因为函数更新了就重译。失败记录保持失败，避免反复自动重试。
+ * 这里只判断，不写数据库。
+ */
+function serveStoredTranslation(original, stored) {
+  if (!stored) return null;
+  if (stored.status !== "ok") return stored;
+  const target = stored.target_lang;
+  const text = stored.translation;
+  if (!validateLang(target) || typeof text !== "string" || text.trim() === "") return null;
+  const judged = judgeTranslation(original, target, stored.source_lang || "unknown", text);
+  if (!judged.ok) return null;
+  return stored;
+}
+
+function buildTranslationPrompt(targetLang) {
+  const targetName = targetLang === "zh" ? "Chinese" : targetLang === "ja" ? "Japanese" : "English";
+  return [
+    "You translate one chat message into the requested target language.",
+    `Target language: ${targetName}.`,
+    "The translation must be written in the target language.",
+    "When the target is Japanese, write Japanese. Do not return Chinese.",
+    "When the target is Chinese, write Chinese. Do not return Japanese.",
+    "When the target is English, write English. Do not return Chinese or Japanese.",
+    'Detect sourceLang as exactly one of "zh", "ja", "en" from the message script and grammar.',
+    "Han characters shared by Chinese and Japanese, including 成功, are not proof that the message is Japanese.",
+    "A Chinese sentence that mentions a Japanese place or shrine (北海道, 神社, 京都) is still Chinese. Translate the whole sentence.",
+    "Japanese needs kana. Han text without kana is not already Japanese.",
+    "Copy the original into translation only when the entire message is already in the target language.",
+    "Do not copy the source when the source is not in the target language.",
+    "Do not use a copy rule to leave Chinese unchanged for a Japanese target, or Japanese unchanged for a Chinese target.",
+    "Keep tokens like ⟦0⟧ unchanged and in the same place. Do not translate or drop them.",
+    'Return only JSON: {"sourceLang":"zh","translation":"..."}',
+    "No markdown and no extra words.",
+  ].join(" ");
+}
+
 function parseModelContent(raw, target, original) {
   const trimmed = String(raw || "")
     .trim()
@@ -96,9 +221,7 @@ function parseModelContent(raw, target, original) {
   }
   if (!data || typeof data.translation !== "string" || data.translation.trim() === "") return { ok: false };
   const sourceLang = LANGS.has(data.sourceLang) ? data.sourceLang : "unknown";
-  const translation = data.translation;
-  const sameLanguage = sourceLang === target || translation.trim() === original.trim();
-  return { ok: true, sourceLang, translation, sameLanguage };
+  return judgeTranslation(original, target, sourceLang, data.translation);
 }
 
 function routePath(pathname) {
@@ -238,6 +361,10 @@ module.exports = {
   clearEpochOf,
   clearedAtOf,
   retentionCutoff,
+  textIsTargetLanguage,
+  judgeTranslation,
+  serveStoredTranslation,
+  buildTranslationPrompt,
   parseModelContent,
   routePath,
   isCommonEmoji,
