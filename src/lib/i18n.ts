@@ -333,5 +333,6 @@ export function translatedLabel(ui: Lang, target: Lang, sameLanguage: boolean): 
   if (ui === "ja") {
     return sameLanguage ? `${name}に訳${copy.sameExtra}` : `${name}に訳`;
   }
-  return sameLanguage ? `${copy.translated}${name}${copy.sameExtra}` : `${copy.translated}${name}`;
+  const label = ui === "en" ? `${copy.translated} ${name}` : `${copy.translated}${name}`;
+  return sameLanguage ? `${label}${ui === "en" ? " " : ""}${copy.sameExtra}` : label;
 }

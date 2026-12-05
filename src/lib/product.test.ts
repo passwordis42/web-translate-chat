@@ -392,3 +392,11 @@ describe("polling", () => {
     assert.equal(pollDelay("hidden"), null);
   });
 });
+
+describe("translated label", () => {
+  it("keeps a space between the English words", () => {
+    assert.equal(translatedLabel("en", "zh", false), "Into Chinese");
+    assert.equal(translatedLabel("en", "en", true), "Into English (same language as the original; both lines stay)");
+    assert.equal(translatedLabel("zh", "ja", false), "译成日语");
+  });
+});
