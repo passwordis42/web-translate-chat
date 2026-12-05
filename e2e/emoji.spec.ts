@@ -23,9 +23,29 @@ test("emoji picker inserts glyphs, pure emoji skips translation, and a reaction 
   await enterChat(page);
 
   await expect(page.getByTestId("emoji-button")).toHaveAttribute("aria-expanded", "false");
+  const calm = await page.evaluate(() => {
+    const style = (selector: string) => getComputedStyle(document.querySelector(selector)!);
+    return {
+      sway: style(".sc-sway").animationName,
+      drift: style(".sc-drift").animationName,
+      twinkle: style(".sc-twinkle").animationName,
+      threadBlur: style(".thread").backdropFilter,
+      topbarBlur: style(".topbar").backdropFilter,
+      fontPreloads: document.querySelectorAll('link[rel="preload"][as="font"]').length,
+      sendTransition: style(".send").transitionProperty,
+    };
+  });
+  expect(calm.sway).toBe("none");
+  expect(calm.drift).toBe("none");
+  expect(calm.twinkle).toBe("none");
+  expect(calm.threadBlur).toBe("none");
+  expect(calm.topbarBlur).toBe("none");
+  expect(calm.fontPreloads).toBeLessThanOrEqual(3);
+  expect(calm.sendTransition).toBe("transform");
   await page.getByTestId("emoji-button").click();
   const picker = page.getByTestId("emoji-picker");
   await expect(picker).toBeVisible();
+  await expect(picker).toHaveCSS("animation-duration", "0.16s");
   await expect(picker).toHaveAttribute("data-mode", "insert");
   await expect(picker.getByRole("heading", { name: "表情" })).toBeVisible();
   await expect(picker.getByText("常用表情 · 表情本身不翻译")).toBeVisible();
