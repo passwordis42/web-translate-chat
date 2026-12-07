@@ -75,6 +75,10 @@ import {
   saveUiLang,
   writeGroupCookie,
 } from "@/lib/storage";
+import {
+  exportBrowserHistory,
+  type ExportDelivery,
+} from "@/lib/export-local";
 import { GlobeIcon, LanternIcon, LockIcon, LogoMark } from "./icons";
 import { Scenery } from "./scenery";
 
@@ -151,6 +155,56 @@ function dayLabel(stamp: number, lang: Lang, today: string) {
   });
 }
 
+function exportStatus(result: ExportDelivery): string {
+  switch (result.kind) {
+    case "shared":
+      return "已打开分享，可以存储到文件。Shared.";
+    case "cancelled":
+      return "已取消。Cancelled.";
+    case "downloaded":
+      return result.copied
+        ? "已下载。若手机没有保存文件，内容也已复制，可粘贴到备忘录。Downloaded and copied."
+        : "已下载。Downloaded.";
+    case "copied":
+      return "已复制，粘贴到备忘录即可保存。Copied.";
+    case "failed":
+      return "没能导出。请再试一次。Could not export.";
+  }
+}
+
+/** 临时测试入口。不选界面语言、不进群也能点。只读本地记录。 */
+function LocalExportButton() {
+  const [status, setStatus] = useState("");
+  const busy = useRef(false);
+  async function onExport() {
+    if (busy.current) return;
+    busy.current = true;
+    try {
+      setStatus(exportStatus(await exportBrowserHistory()));
+    } catch {
+      setStatus("没能导出。请再试一次。Could not export.");
+    } finally {
+      busy.current = false;
+    }
+  }
+  return (
+    <div className="export-slot">
+      <button
+        type="button"
+        className="export-local"
+        data-testid="export-local"
+        aria-label="导出这台浏览器里的聊天记录，不删除也不改写。Export local history"
+        onClick={() => void onExport()}
+      >
+        导出本机记录
+      </button>
+      <p className="export-local-status" role="status" data-testid="export-local-status">
+        {status || "只读导出，不改、不删本机记录。Read only."}
+      </p>
+    </div>
+  );
+}
+
 function useDialogFocus<T extends HTMLElement>(open: boolean) {
   const ref = useRef<T>(null);
   useEffect(() => {
@@ -187,6 +241,8 @@ export default function TranslateChat() {
   const [ready, setReady] = useState(false);
   const [uiLang, setUiLang] = useState<Lang>("zh");
   const [uiOpen, setUiOpen] = useState(shouldShowUiLanguageModal());
+  // 第一次界面语言弹窗还在时不拉取、不翻译，避免一打开就把本机记录写回去。
+  const [holdInitialSync, setHoldInitialSync] = useState(true);
   const [trLang, setTrLang] = useState<Lang | null>(null);
   const [draftTr, setDraftTr] = useState<Lang>("zh");
   const [trOpen, setTrOpen] = useState(false);
@@ -380,6 +436,7 @@ export default function TranslateChat() {
     .join(",");
 
   useEffect(() => {
+    if (holdInitialSync) return;
     if (screen !== "chat" || !activeId || !trLang || !pendingKey) return;
     for (const message of messagesRef.current) {
       if (shouldRequestTranslation(message) && message.targetLang === trLang) {
@@ -388,9 +445,10 @@ export default function TranslateChat() {
     }
     // runTranslate is stable enough for this list of pending ids.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingKey, screen, activeId, trLang]);
+  }, [holdInitialSync, pendingKey, screen, activeId, trLang]);
 
   useEffect(() => {
+    if (holdInitialSync) return;
     if (screen !== "chat" || !activeId || !trLang) return;
     const group = groupById(activeId);
     if (!group) return;
@@ -619,11 +677,12 @@ export default function TranslateChat() {
       window.removeEventListener("online", kick);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [screen, activeId, trLang]);
+  }, [holdInitialSync, screen, activeId, trLang]);
 
   /** 先选界面语言，这个标签页还没有昵称就接着问一次，之后才回到记住的群或停在选群页。 */
   function confirmUi() {
     saveUiLang(uiLang);
+    setHoldInitialSync(false);
     setUiOpen(false);
     if (gatePassed.current) return;
     gatePassed.current = true;
@@ -1013,6 +1072,8 @@ export default function TranslateChat() {
 
   if (!ready) return <div className="app" />;
 
+  // 后写进 DOM 的弹窗盖在上面，导出按钮只放在最上面的那一个里，避免被挡住。
+  const exportHost = nameOpen ? "name" : adminConfirm ? "clear" : trOpen ? "tr" : uiOpen ? "ui" : "page";
   const copy = COPY[uiLang];
   const sourceName = (lang: ChatMessage["sourceLang"]) =>
     lang === "unknown" ? "" : OPTION_LABEL[lang];
@@ -1407,6 +1468,7 @@ export default function TranslateChat() {
               <div className="group-column">
                 <h1 className="pick-title">{copy.pickTitle}</h1>
                 <p className="pick-lead">{copy.pickLead}</p>
+                {exportHost === "page" && screen === "list" ? <LocalExportButton /> : null}
                 <div className="group-list">
                   {GROUPS.map((group, index) => {
                     const selected = screen === "code" && codeFor === group.id;
@@ -1451,6 +1513,7 @@ export default function TranslateChat() {
                   >
                     {copy.back}
                   </button>
+                  {exportHost === "page" ? <LocalExportButton /> : null}
                   {uiLang === "ja" ? (
                     <p className="code-group" data-testid="code-group">
                       <span className="code-group-index" data-group={codeFor}>
@@ -1538,6 +1601,7 @@ export default function TranslateChat() {
                   >
                     {copy.back}
                   </button>
+                  {exportHost === "page" ? <LocalExportButton /> : null}
                   <h2 className="code-title">{copy.adminTitle}</h2>
                   <p className="code-lead">{copy.adminLead}</p>
                   <button
@@ -1574,6 +1638,7 @@ export default function TranslateChat() {
             aria-labelledby="ui-lang-title"
             ref={uiDialog}
           >
+            {exportHost === "ui" ? <LocalExportButton /> : null}
             <h2 id="ui-lang-title" className="tri-title" data-testid="ui-lang-title">
               <span>网页界面语言</span>
               <span className="tri-gap" aria-hidden="true">
@@ -1616,6 +1681,7 @@ export default function TranslateChat() {
             aria-labelledby="tr-lang-title"
             ref={trDialog}
           >
+            {exportHost === "tr" ? <LocalExportButton /> : null}
             <p className="modal-kicker">{copy.trKicker}</p>
             <h2 id="tr-lang-title" className="modal-heading" data-testid="tr-lang-title">
               {copy.trTitle}
@@ -1661,6 +1727,7 @@ export default function TranslateChat() {
               if (event.key === "Escape") setAdminConfirm(false);
             }}
           >
+            {exportHost === "clear" ? <LocalExportButton /> : null}
             <h2 id="clear-title" className="modal-heading">
               {copy.adminConfirmTitle}
             </h2>
@@ -1698,6 +1765,7 @@ export default function TranslateChat() {
               confirmName();
             }}
           >
+            {exportHost === "name" ? <LocalExportButton /> : null}
             <h2 id="name-title" className="modal-heading" data-testid="name-title">
               {nameMode === "reset" ? copy.resetName : copy.nameTitle}
             </h2>
