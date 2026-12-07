@@ -3,6 +3,14 @@ import { describe, it } from "node:test";
 import { COPY, GROUP_NAMES, JA_PHRASES, OPTION_LABEL, emojiName, phrasesFor, reactionLabel, translatedLabel } from "./i18n";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import {
+  LOCAL_EXPORT_FILENAME,
+  collectLocalExport,
+  deliverLocalExport,
+  exportBrowserHistory,
+  parseStoredRaw,
+  type ExportDeliveryEnv,
+} from "./export-local";
 import { POLL_INTERVAL_MS, pollDelay } from "./relay";
 import {
   APP_NAME,
@@ -722,6 +730,203 @@ describe("polling", () => {
     assert.equal(POLL_INTERVAL_MS, 500);
     assert.equal(pollDelay("visible"), 500);
     assert.equal(pollDelay("hidden"), null);
+  });
+});
+
+function memoryStore(records: Record<string, string>, writes: { n: number }) {
+  const keys = Object.keys(records);
+  return {
+    get length() {
+      return keys.length;
+    },
+    key(index: number) {
+      return keys[index] ?? null;
+    },
+    getItem(key: string) {
+      return Object.prototype.hasOwnProperty.call(records, key) ? records[key] : null;
+    },
+    setItem() {
+      writes.n += 1;
+    },
+    removeItem() {
+      writes.n += 1;
+    },
+    clear() {
+      writes.n += 1;
+    },
+  };
+}
+
+describe("local history export", () => {
+  const pending = {
+    id: "m-pending",
+    kind: "text",
+    mine: false,
+    text: "hello",
+    sourceLang: "en",
+    translation: "你好",
+    targetLang: "zh",
+    status: "pending",
+    sameLanguage: false,
+    createdAt: 5,
+    seq: 1,
+    delivery: "sent",
+    authorName: "kai",
+    untouched: "raw-field",
+  };
+  const history = JSON.stringify([pending]);
+  const own = JSON.stringify(["id-1", 2, null]);
+
+  function stores() {
+    const writes = { n: 0 };
+    const local = memoryStore(
+      {
+        wtc_history_g1: history,
+        wtc_history_g2: "[]",
+        wtc_cursor_g1: "40",
+        wtc_clear_g3: "2",
+        wtc_own_g1: own,
+        wtc_ui_lang: "zh",
+        wtc_tr_lang: "ja",
+        wtc_member_id: "member-1",
+        other_app: "leave-me",
+      },
+      writes,
+    );
+    const session = memoryStore({ wtc_display_name: "kai", wtc_other: "skip" }, writes);
+    return { writes, local, session };
+  }
+
+  it("reads raw wtc_ values and does not normalize or reshape message objects", () => {
+    const { writes, local, session } = stores();
+    const doc = collectLocalExport({
+      local,
+      session,
+      origin: "https://example.test",
+      exportedAt: "2026-12-07T00:00:00.000Z",
+    });
+    assert.equal(writes.n, 0);
+    assert.equal(doc.exportedAt, "2026-12-07T00:00:00.000Z");
+    assert.equal(doc.origin, "https://example.test");
+    assert.equal("other_app" in doc.items, false);
+    assert.equal(doc.items.wtc_cursor_g1, "40");
+    assert.equal(doc.items.wtc_ui_lang, "zh");
+    assert.equal(doc.items.wtc_member_id, "member-1");
+    assert.deepEqual(doc.items.wtc_history_g1, JSON.parse(history));
+    assert.equal((doc.items.wtc_history_g1 as { untouched: string }[])[0]?.untouched, "raw-field");
+    assert.equal((doc.items.wtc_history_g1 as { status: string }[])[0]?.status, "pending");
+    assert.equal((doc.items.wtc_history_g1 as { translation: string }[])[0]?.translation, "你好");
+    assert.notDeepEqual(doc.items.wtc_history_g1, normalizeStored(JSON.parse(history)));
+    assert.deepEqual(doc.items.wtc_own_g1, ["id-1", 2, null]);
+    assert.deepEqual(doc.session, { wtc_display_name: "kai" });
+    assert.equal(parseStoredRaw("{"), "{");
+    assert.deepEqual(parseStoredRaw("  [1]"), [1]);
+  });
+
+  it("omits session when there is no nickname and does not need a group code", () => {
+    const writes = { n: 0 };
+    const doc = collectLocalExport({
+      local: memoryStore({ wtc_history_g5: "[]" }, writes),
+      session: memoryStore({}, writes),
+      origin: "http://127.0.0.1",
+      exportedAt: "2026-12-07T00:00:00.000Z",
+    });
+    assert.equal(writes.n, 0);
+    assert.deepEqual(doc.items, { wtc_history_g5: [] });
+    assert.equal("session" in doc, false);
+    assert.equal(JSON.stringify(doc).includes("wtc_group"), false);
+  });
+
+  it("exports through a read-only snapshot and does not write the store", async () => {
+    const { writes, local, session } = stores();
+    let downloaded = "";
+    const delivery: ExportDeliveryEnv = {
+      canShare: () => false,
+      download: (text, filename) => {
+        assert.equal(filename, LOCAL_EXPORT_FILENAME);
+        downloaded = text;
+        return true;
+      },
+      copy: async () => true,
+    };
+    const result = await exportBrowserHistory({
+      now: new Date("2026-12-07T03:04:05.000Z"),
+      local,
+      session,
+      origin: "https://phone.test",
+      delivery,
+    });
+    assert.equal(writes.n, 0);
+    assert.deepEqual(result, { kind: "downloaded", copied: true });
+    const parsed = JSON.parse(downloaded) as { items: { wtc_history_g1: { status: string; translation: string }[] } };
+    assert.equal(parsed.items.wtc_history_g1[0]?.status, "pending");
+    assert.equal(parsed.items.wtc_history_g1[0]?.translation, "你好");
+    assert.equal(downloaded.includes("\n"), true);
+  });
+
+  it("shares a file without downloading, and stops when sharing is cancelled", async () => {
+    const fileShare: ExportDeliveryEnv = {
+      canShare: (data) => Array.isArray(data.files) && data.files.length === 1,
+      share: async (data) => {
+        assert.equal(data.files?.[0]?.name, LOCAL_EXPORT_FILENAME);
+      },
+      download: () => {
+        throw new Error("download should not run");
+      },
+      copy: async () => {
+        throw new Error("copy should not run");
+      },
+    };
+    assert.deepEqual(await deliverLocalExport("{}", LOCAL_EXPORT_FILENAME, fileShare), { kind: "shared" });
+
+    const cancelled: ExportDeliveryEnv = {
+      ...fileShare,
+      share: async () => {
+        const error = new Error("abort");
+        error.name = "AbortError";
+        throw error;
+      },
+    };
+    assert.deepEqual(await deliverLocalExport("{}", LOCAL_EXPORT_FILENAME, cancelled), { kind: "cancelled" });
+  });
+
+  it("copies when download is unavailable, then shares text only if both fail", async () => {
+    let sharedText = "";
+    const copied = await deliverLocalExport("[]", LOCAL_EXPORT_FILENAME, {
+      download: () => false,
+      copy: async () => true,
+      share: async () => {
+        throw new Error("share should not run");
+      },
+    });
+    assert.deepEqual(copied, { kind: "copied" });
+
+    const shared = await deliverLocalExport("{}\n", LOCAL_EXPORT_FILENAME, {
+      download: () => false,
+      copy: async () => false,
+      share: async (data) => {
+        sharedText = data.text ?? "";
+      },
+    });
+    assert.deepEqual(shared, { kind: "shared" });
+    assert.equal(sharedText, "{}\n");
+
+    const failed = await deliverLocalExport("x", LOCAL_EXPORT_FILENAME, {
+      download: () => false,
+      copy: async () => false,
+    });
+    assert.deepEqual(failed, { kind: "failed" });
+  });
+
+  it("keeps the export module free of storage writes and normalization", () => {
+    const source = readFileSync(new URL("./export-local.ts", import.meta.url), "utf8");
+    assert.equal(/\b(setItem|removeItem|normalizeStored|loadMessages|resetAfterClear|clearAllChats)\b/.test(source), false);
+    const chat = readFileSync(path.join(process.cwd(), "src/components/translate-chat.tsx"), "utf8");
+    const uiStart = chat.indexOf('aria-labelledby="ui-lang-title"');
+    const uiEnd = chat.indexOf('data-testid="ui-confirm"');
+    assert.match(chat.slice(uiStart, uiEnd), /LocalExportButton/);
+    assert.match(chat, /if \(holdInitialSync\) return;/);
+    assert.match(chat, /exportBrowserHistory/);
   });
 });
 
