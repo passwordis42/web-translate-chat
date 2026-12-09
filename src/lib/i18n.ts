@@ -63,6 +63,8 @@ export type Copy = {
   trLead: string;
   trHint: string;
   members: string;
+  /** 手机顶栏收起时的短标签，后面跟人数。展开后的浮层标题仍用 members。 */
+  membersShort: string;
   joinedNote: (name: string) => string;
   trLangLabel: string;
   change: string;
@@ -141,6 +143,7 @@ const zh: Copy = {
   trLead: "原文仍显示在上面，进群后可随时在顶部改。",
   trHint: "这里不改网页界面语言。",
   members: "群成员",
+  membersShort: "成员",
   joinedNote: (name) => `${name} 进入了这个聊天`,
   trLangLabel: "译文语言",
   change: "改",
@@ -219,6 +222,7 @@ const ja: Copy = {
   trLead: "原文は上に残ります。入ったあと、上の欄からいつでも変えられます。",
   trHint: "ここではページの表示言語は変わりません。",
   members: "メンバー",
+  membersShort: "メンバー",
   joinedNote: (name) => `${name} さんがこのチャットに入りました`,
   trLangLabel: "訳文の言語",
   change: "変更",
@@ -297,6 +301,7 @@ const en: Copy = {
   trLead: "The original stays on top. After you enter, you can change this from the top of the chat.",
   trHint: "This does not change the interface language.",
   members: "Members",
+  membersShort: "Members",
   joinedNote: (name) => `${name} joined this chat`,
   trLangLabel: "Translation",
   change: "Change",

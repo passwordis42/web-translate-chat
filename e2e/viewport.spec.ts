@@ -256,3 +256,58 @@ test("without the push stream, messages are pulled every 500 ms while visible an
   expect(polls.length - resumed).toBeGreaterThanOrEqual(2);
   await context.close();
 });
+
+test("phone chat drops the site title, keeps members in a popover, and hides the extra header when the keyboard is open", async ({ browser }) => {
+  const relay = createRelay();
+  const { context, page } = await openChat(browser, relay, {
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+    messages: 1,
+  });
+  await expect(page.locator(".brand-name")).toHaveCount(0);
+  await expect(page.locator(".lang-pill")).toHaveCount(0);
+  await expect(page.locator(".globe-icon")).toHaveCount(0);
+  await expect(page).toHaveTitle("kai和chiyu 的专属翻译器");
+  await expect(page.getByTestId("leave")).toBeVisible();
+  await expect(page.locator(".presence-name")).toHaveText("群组一");
+  await expect(page.locator(".tr-pill")).toBeVisible();
+  await expect(page.locator(".composer-hint")).toBeVisible();
+  await expect(page.locator(".members-pop")).toBeHidden();
+
+  const scrollerTop = () => page.locator(".scroller").evaluate((node) => Math.round(node.getBoundingClientRect().top));
+  const before = await scrollerTop();
+  await page.getByTestId("members-toggle").click();
+  await expect(page.locator(".members-pop")).toBeVisible();
+  await expect(page.getByTestId("member").filter({ hasText: "kai" })).toBeVisible();
+  expect(await scrollerTop()).toBe(before);
+  await page.getByTestId("members-toggle").click();
+  await expect(page.locator(".members-pop")).toBeHidden();
+
+  const opened = await page.evaluate(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return false;
+    const proto = Object.getPrototypeOf(viewport) as VisualViewport;
+    const height = Object.getOwnPropertyDescriptor(proto, "height");
+    const offset = Object.getOwnPropertyDescriptor(proto, "offsetTop");
+    if (!height?.get || !offset?.get) return false;
+    Object.defineProperty(viewport, "height", { configurable: true, get: () => 390 });
+    Object.defineProperty(viewport, "offsetTop", { configurable: true, get: () => 0 });
+    viewport.dispatchEvent(new Event("resize"));
+    return true;
+  });
+  expect(opened).toBe(true);
+  await expect.poll(() => page.evaluate(() => document.documentElement.dataset.keyboard)).toBe("open");
+  await expect(page.getByTestId("members-toggle")).toBeHidden();
+  await expect(page.locator(".tr-pill")).toBeHidden();
+  await expect(page.locator(".composer-hint")).toBeHidden();
+  await expect(page.getByTestId("leave")).toBeVisible();
+  await expect(page.locator(".presence-name")).toBeVisible();
+  await expect(page.getByTestId("draft")).toBeInViewport({ ratio: 1 });
+  const shell = await page.evaluate(() => ({
+    keyboard: document.documentElement.dataset.keyboard,
+    height: document.documentElement.style.getPropertyValue("--vv-h"),
+  }));
+  expect(shell).toEqual({ keyboard: "open", height: "390px" });
+  await context.close();
+});

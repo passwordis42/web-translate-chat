@@ -119,16 +119,31 @@ test("the leave button reads 退出, 退出する and Leave and keeps the phone 
   for (const width of [360, 390]) {
     const relay = createRelay();
     const { context, page } = await openPage(browser, relay, "kai", { width, height: 780 });
-    await enterGroupOne(page);
+    const titles = {
+      中文: "kai和chiyu 的专属翻译器",
+      日本語: "kaiとchiyuの専属翻訳器",
+      English: "kai and chiyu's Exclusive Translator",
+    } as const;
     for (const [lang, label] of [
       ["中文", "退出"],
       ["日本語", "退出する"],
       ["English", "Leave"],
     ] as const) {
-      await page.locator(".lang-pill").click();
-      await page.getByTestId("ui-lang-options").getByRole("button", { name: lang }).click();
-      await page.getByTestId("ui-confirm").click();
+      if (lang !== "中文") {
+        await page.getByTestId("leave").click();
+        await expect(page.getByTestId("screen-list")).toBeVisible();
+        await expect(page.locator(".brand-name")).toBeVisible();
+        await page.locator(".lang-pill").click();
+        await page.getByTestId("ui-lang-options").getByRole("button", { name: lang }).click();
+        await page.getByTestId("ui-confirm").click();
+        await enterGroupOne(page);
+      } else {
+        await enterGroupOne(page);
+      }
       await expect(page.getByTestId("leave")).toHaveText(label);
+      await expect(page).toHaveTitle(titles[lang]);
+      await expect(page.locator(".lang-pill")).toHaveCount(0);
+      await expect(page.locator(".brand-name")).toHaveCount(0);
       const layout = await page.evaluate(() => {
         const leave = document.querySelector("[data-testid=leave]")!;
         const range = document.createRange();
