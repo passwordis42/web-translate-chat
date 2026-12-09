@@ -205,6 +205,26 @@ function LocalExportButton() {
   );
 }
 
+function MemberFaces({ members, me }: { members: Member[]; me: string }) {
+  return (
+    <ul className="member-list">
+      {members.map((member, index) => (
+        <li
+          key={`${member.name}-${index}`}
+          className={member.you ? "member is-you" : "member"}
+          data-testid="member"
+        >
+          <span className={`member-face tone-${toneOf(member.name)}`} aria-hidden="true">
+            {initialOf(member.name)}
+          </span>
+          <span className="member-name">{member.name}</span>
+          {member.you ? <span className="member-you">{me}</span> : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function useDialogFocus<T extends HTMLElement>(open: boolean) {
   const ref = useRef<T>(null);
   useEffect(() => {
@@ -282,6 +302,7 @@ export default function TranslateChat() {
   const fineHover = useRef(false);
   const reactionEpoch = useRef(new Map<string, number>());
   const [narrow, setNarrow] = useState(false);
+  const [membersOpen, setMembersOpen] = useState(false);
   const [picker, setPicker] = useState<null | { mode: "insert" } | { mode: "react"; messageId: string }>(null);
   const [quickFor, setQuickFor] = useState<string | null>(null);
   const [quickPinned, setQuickPinned] = useState(false);
@@ -408,6 +429,8 @@ export default function TranslateChat() {
       root.style.setProperty("--vv-top", `${next.top}px`);
       root.style.setProperty("--vv-h", `${next.height}px`);
       root.dataset.keyboard = next.keyboardOpen ? "open" : "closed";
+      // 键盘打开时顶栏只留退出和群名，成员浮层一起收掉。高度计算仍走原来的壳，不另平移输入行。
+      if (next.keyboardOpen) setMembersOpen(false);
       if (window.scrollY !== 0) window.scrollTo(0, 0);
       if (atBottom && node) node.scrollTop = node.scrollHeight;
     };
@@ -429,6 +452,29 @@ export default function TranslateChat() {
       delete root.dataset.keyboard;
     };
   }, [screen]);
+
+  useEffect(() => {
+    setMembersOpen(false);
+  }, [activeId, screen]);
+
+  useEffect(() => {
+    if (!membersOpen) return;
+    function onPointerDown(event: PointerEvent) {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (target.closest(".members-slot")) return;
+      setMembersOpen(false);
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") setMembersOpen(false);
+    }
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [membersOpen]);
 
   const pendingKey = messages
     .filter((message) => shouldRequestTranslation(message) && message.targetLang === trLang)
@@ -784,6 +830,7 @@ export default function TranslateChat() {
     clearGroupCookie();
     setNameOpen(false);
     setTrOpen(false);
+    setMembersOpen(false);
     if (group) void leaveGroup(group.code, readMemberId());
     setCodeFor(null);
     setDigits(["", "", ""]);
@@ -1120,49 +1167,103 @@ export default function TranslateChat() {
   return (
     <div className="app" data-screen={screen}>
       <Scenery />
-      <header className="topbar">
-        {screen === "admin" ? (
-          <button
-            type="button"
-            className="brand brand-home"
-            data-testid="brand-home"
-            title={copy.homeHint}
-            onClick={() => {
-              setAdminConfirm(false);
-              setScreen("list");
-            }}
-          >
-            <LogoMark />
-            <span className="brand-name">{copy.appName}</span>
-          </button>
+      <header className={screen === "chat" && activeId ? "topbar thread-head" : "topbar"}>
+        {screen === "chat" && activeId ? (
+          <>
+            <h1 className="presence">
+              {narrow ? (
+                <button type="button" className="back-link mobile-back" data-testid="leave" onClick={leaveChat}><Phrased lang={uiLang} field="leave" text={copy.leave} /></button>
+              ) : null}
+              <span className="presence-name">{groupName(uiLang, activeId)}</span>
+            </h1>
+            {narrow && members && members.length > 0 ? (
+              <div className="members-slot" data-testid="members">
+                <button
+                  type="button"
+                  className="members-chip"
+                  data-testid="members-toggle"
+                  aria-expanded={membersOpen}
+                  aria-controls="member-pop"
+                  onClick={() => setMembersOpen((open) => !open)}
+                >
+                  <span>{copy.membersShort}</span>
+                  <b>{members.length}</b>
+                  <span className="members-caret" aria-hidden="true">
+                    {membersOpen ? "▴" : "▾"}
+                  </span>
+                </button>
+                <div
+                  id="member-pop"
+                  className="members-pop"
+                  role="region"
+                  aria-label={copy.members}
+                  hidden={!membersOpen}
+                >
+                  <p className="members-pop-title">{copy.members}</p>
+                  <MemberFaces members={members} me={copy.me} />
+                </div>
+              </div>
+            ) : null}
+            <div className="tr-pill">
+              <span>{copy.trLangLabel}</span>
+              <strong>{trLang ? OPTION_LABEL[trLang] : "…"}</strong>
+              <button
+                type="button"
+                onClick={() => {
+                  setDraftTr(trLang ?? "zh");
+                  setTrOpen(true);
+                }}
+              >
+                {copy.change}
+              </button>
+            </div>
+          </>
         ) : (
-          <div className="brand">
-            <LogoMark />
-            <span className="brand-name">{copy.appName}</span>
-          </div>
+          <>
+            {screen === "admin" ? (
+              <button
+                type="button"
+                className="brand brand-home"
+                data-testid="brand-home"
+                title={copy.homeHint}
+                onClick={() => {
+                  setAdminConfirm(false);
+                  setScreen("list");
+                }}
+              >
+                <LogoMark />
+                <span className="brand-name">{copy.appName}</span>
+              </button>
+            ) : (
+              <div className="brand">
+                <LogoMark />
+                <span className="brand-name">{copy.appName}</span>
+              </div>
+            )}
+            <div className="top-actions">
+              {screen === "list" ? (
+                <button
+                  type="button"
+                  className="name-reset"
+                  data-testid="name-reset"
+                  onClick={() => openNameStep("reset")}
+                >
+                  {copy.resetName}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="lang-pill"
+                aria-label={`${copy.uiLangPrefix}${OPTION_LABEL[uiLang]}`}
+                onClick={() => setUiOpen(true)}
+              >
+                <GlobeIcon />
+                <span className="lang-pill-prefix">{copy.uiLangPrefix}</span>
+                <span className="lang-pill-value">{OPTION_LABEL[uiLang]}</span>
+              </button>
+            </div>
+          </>
         )}
-        <div className="top-actions">
-          {screen === "list" ? (
-            <button
-              type="button"
-              className="name-reset"
-              data-testid="name-reset"
-              onClick={() => openNameStep("reset")}
-            >
-              {copy.resetName}
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className="lang-pill"
-            aria-label={`${copy.uiLangPrefix}${OPTION_LABEL[uiLang]}`}
-            onClick={() => setUiOpen(true)}
-          >
-            <GlobeIcon />
-            <span className="lang-pill-prefix">{copy.uiLangPrefix}</span>
-            <span className="lang-pill-value">{OPTION_LABEL[uiLang]}</span>
-          </button>
-        </div>
       </header>
 
       <main data-testid={`screen-${screen}`}>
@@ -1193,48 +1294,13 @@ export default function TranslateChat() {
               <p className="rail-foot">{copy.localOnly}</p>
             </aside>
             <div className="thread" data-testid="thread" data-receive={receiveMode}>
-              <div className="thread-head">
-                <h1 className="presence">
-                  <button type="button" className="back-link mobile-back" data-testid="leave" onClick={leaveChat}>
-                    <Phrased lang={uiLang} field="leave" text={copy.leave} />
-                  </button>
-                  <span className="presence-name">{groupName(uiLang, activeId)}</span>
-                </h1>
-                <div className="tr-pill">
-                  <span>{copy.trLangLabel}</span>
-                  <strong>{trLang ? OPTION_LABEL[trLang] : "…"}</strong>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDraftTr(trLang ?? "zh");
-                      setTrOpen(true);
-                    }}
-                  >
-                    {copy.change}
-                  </button>
-                </div>
-              </div>
-              {members && members.length > 0 ? (
+              {!narrow && members && members.length > 0 ? (
                 <div className="members" data-testid="members">
                   <span className="members-label">
                     {copy.members}
                     <b>{members.length}</b>
                   </span>
-                  <ul className="member-list">
-                    {members.map((member, index) => (
-                      <li
-                        key={`${member.name}-${index}`}
-                        className={member.you ? "member is-you" : "member"}
-                        data-testid="member"
-                      >
-                        <span className={`member-face tone-${toneOf(member.name)}`} aria-hidden="true">
-                          {initialOf(member.name)}
-                        </span>
-                        <span className="member-name">{member.name}</span>
-                        {member.you ? <span className="member-you">{copy.me}</span> : null}
-                      </li>
-                    ))}
-                  </ul>
+                  <MemberFaces members={members} me={copy.me} />
                 </div>
               ) : null}
               <div className={empty ? "scroller is-empty" : "scroller"} ref={scroller}>

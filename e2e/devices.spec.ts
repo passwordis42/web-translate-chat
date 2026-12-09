@@ -340,7 +340,7 @@ test("Japanese phone chat keeps 退出する whole and only breaks the hint betw
       await page.getByTestId("draft").waitFor();
       await page.evaluate(() => document.fonts.ready);
       await expect(page.locator(".mobile-back")).toHaveText("退出する");
-      await expect(page.locator(".composer-hint")).toHaveText("文字だけ送れます。空白は送信されません。");
+      await expect(page.locator(".composer-hint")).toHaveText("空のメッセージは送れません。左のボタンで絵文字を挿入。");
       const result = (await page.evaluate(`(() => {
         const lines = (node) => {
           const range = document.createRange();
@@ -374,7 +374,7 @@ test("Japanese phone chat keeps 退出する whole and only breaks the hint betw
       };
       const label = `${width} group ${group + 1}`;
       expect(result.back.map((item) => item.text), label).toEqual(["退出する"]);
-      expect(result.hint.map((item) => item.text), label).toEqual(["文字だけ送れます。", "空白は", "送信されません。"]);
+      expect(result.hint.map((item) => item.text), label).toEqual(["空のメッセージは送れません。", "左のボタンで", "絵文字を挿入。"]);
       for (const item of [...result.back, ...result.hint]) expect(item.lines, `${label} ${item.text}`).toBe(1);
       expect(result.backLines, label).toBe(1);
       expect(result.backInside, label).toBe(true);

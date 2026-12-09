@@ -2108,6 +2108,160 @@ html:has(.app[data-screen="chat"]) body {
   }
 }
 
+/* 进群后的顶栏就是这一行：退出、群名、成员、译文语言。
+   网站标题和界面语言留在选群页，不搬进聊天页。 */
+.app[data-screen="chat"] .topbar.thread-head {
+  height: auto;
+  min-height: 0;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 12px 28px;
+  padding-top: calc(12px + env(safe-area-inset-top, 0px));
+  overflow: visible;
+  background: rgba(255, 248, 238, 0.96);
+  border-bottom: 2px dashed rgba(90, 58, 42, 0.25);
+}
+
+.app[data-screen="chat"] .presence {
+  flex: 1 1 auto;
+  min-width: min-content;
+}
+
+.members-slot {
+  position: relative;
+  flex: none;
+}
+
+.members-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: 1.5px solid rgba(90, 58, 42, 0.55);
+  background: #fffdf7;
+  border-radius: 999px;
+  padding: 2px 6px 2px 8px;
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.members-chip b {
+  min-width: 16px;
+  height: 16px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--leaf);
+  color: #fffaf1;
+  font-family: var(--hand);
+  font-weight: 400;
+  font-size: 11px;
+}
+
+.members-caret {
+  font-size: 9px;
+  line-height: 1;
+  color: var(--ink-2);
+}
+
+.members-chip[aria-expanded="true"] {
+  background: #fff1dc;
+  border-color: var(--edge);
+}
+
+.members-chip:focus-visible {
+  outline: 2.5px dashed var(--act);
+  outline-offset: 3px;
+}
+
+.members-pop {
+  position: absolute;
+  z-index: 8;
+  top: calc(100% + 6px);
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  min-width: 148px;
+  max-width: min(220px, calc(100vw - 16px));
+  padding: 8px;
+  background: var(--paper);
+  border: 1.8px solid var(--edge);
+  border-radius: 14px 10px 16px 12px;
+  box-shadow: 3px 4px 0 rgba(90, 58, 42, 0.14);
+}
+
+.members-pop[hidden] {
+  display: none !important;
+}
+
+.members-pop-title {
+  margin: 0 2px 6px;
+  font-family: var(--hand);
+  font-size: 14px;
+  color: var(--leaf);
+}
+
+.members-pop .member-list {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  max-height: 40vh;
+  overflow: auto;
+  padding: 0;
+}
+
+.members-pop .member {
+  width: 100%;
+}
+
+@media (max-width: 899px) {
+  .app[data-screen="chat"] .topbar.thread-head {
+    gap: 4px;
+    flex-wrap: nowrap;
+    min-height: 36px;
+    padding: 4px 4px;
+    padding-top: calc(4px + env(safe-area-inset-top, 0px));
+  }
+
+  .app[data-screen="chat"] .mobile-back {
+    display: block;
+    flex: none;
+    width: max-content;
+    min-width: max-content;
+    margin-right: 4px;
+    line-height: 1;
+    white-space: nowrap;
+  }
+
+  .app[data-screen="chat"] .members-chip {
+    gap: 2px;
+    padding: 1px 4px 1px 6px;
+    font-size: 11px;
+  }
+
+  .app[data-screen="chat"] .members-chip b {
+    min-width: 14px;
+    height: 14px;
+    padding: 0 3px;
+    font-size: 10px;
+  }
+
+  .app[data-screen="chat"] .tr-pill {
+    gap: 3px;
+    padding: 2px 2px 2px 6px;
+  }
+
+  /* 键盘打开：只留退出和群名，成员、译文语言、输入行下的说明都收掉。 */
+  html[data-keyboard="open"] .app[data-screen="chat"] .members-slot,
+  html[data-keyboard="open"] .app[data-screen="chat"] .tr-pill,
+  html[data-keyboard="open"] .app[data-screen="chat"] .composer-hint {
+    display: none;
+  }
+}
+
 /* 临时导出。放在弹窗和选群卡片里，不固定在顶栏上，也不改聊天壳和键盘高度。 */
 .export-slot {
   display: flex;
